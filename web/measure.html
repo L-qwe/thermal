@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>交互测温 · 热成像终端</title>
+<style>
+:root{color-scheme:dark;--bg:#0c141d;--panel:#141f2a;--edge:#2a3b4a;--muted:#a2b4c4;--accent:#5ce5bc}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:#f0f6fa;font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1152px;margin:auto;padding:28px}
+header,.row,.brand,.legend,.live,.modes,footer{display:flex;align-items:center;gap:10px}
+header,.row,footer{justify-content:space-between}
+header{margin-bottom:24px}
+svg{color:var(--accent)}
+h1,h2,p,figure{margin:0}h1{font-size:23px}h2{font-size:16px}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header a,small,label,p,footer,.muted{font-size:13px;color:var(--muted)}
+.layout{display:grid;grid-template-columns:1.85fr minmax(325px,1fr);gap:20px;align-items:start}
+article,aside{min-width:0;background:var(--panel);border-radius:16px;border:1px solid var(--edge);padding:22px}
+.live{gap:7px;color:var(--muted);font-size:13px}
+.live:before{content:"";height:7px;width:7px;border-radius:50%;background:currentColor}
+.live.ready{color:var(--accent)}.live.fault,#error{color:#ff9393}
+input[type=checkbox]{accent-color:var(--accent);vertical-align:middle}
+figure{margin:14px 0;position:relative;aspect-ratio:4/3;overflow:hidden;cursor:crosshair;touch-action:none;user-select:none;background:#09121a;border-radius:6px}
+canvas,#grid,#notice{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+.layer{position:absolute;left:50%;top:50%;width:100%;height:100%;transform:translate(-50%,-50%) rotate(var(--angle,0deg))}
+figure.portrait{aspect-ratio:3/4;max-width:max(270px,calc(75svh - 200px));margin-inline:auto}
+.portrait .layer{width:calc(400% / 3);height:75%}
+#grid{background-image:linear-gradient(to right,#fff3 1px,transparent 1px),linear-gradient(to bottom,#fff3 1px,transparent 1px);background-size:3.125% calc(100% / 24)}
+#mark,#tip{position:absolute;pointer-events:none}
+#mark{border:2px solid white;box-shadow:0 0 0 1px #09131cbc,inset 0 0 0 1px #09131cbc}
+#mark.spot{border-radius:100%;transform:translate(-50%,-50%);width:22px;height:22px;display:grid;place-items:center}
+#mark.spot:after{content:"";width:4px;height:4px;background:white;border-radius:50%;box-shadow:0 0 0 1px #09131cbc}
+#tip{background:#09131cef;padding:4px 9px;border-radius:6px;color:white;font-size:13px;white-space:nowrap}
+#notice{display:grid;place-items:center;background:#08131dc9;color:white}
+.legend{color:#d7e6f3;font-size:13px}
+.legend i{height:8px;flex:1;border-radius:5px;background:linear-gradient(90deg,#060c4a,#1053d4,#00d6ee,#ffe43c,#ff7712,#d90815)}
+article p{margin-top:15px}
+.modes{padding:4px;gap:3px;background:#0a141d;border-radius:10px;margin-bottom:20px}
+input,button{font:inherit;color:inherit;min-width:0}
+button{border:0;border-radius:7px;cursor:pointer;padding:9px 4px;flex:1;font-weight:600;font-size:14px;color:var(--muted);background:transparent}
+button:hover{color:white}button[aria-pressed=true]{background:#204039;color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#value{font-size:clamp(38px,4vw,52px);font-weight:600;letter-spacing:-1px;color:var(--accent)}
+.unit{color:var(--accent);font-size:22px;margin-left:6px}
+#details .row{font-size:14px;border-top:1px solid var(--edge);padding:10px 0}
+#details b{font-weight:500}
+#summary{margin:0 0 16px;color:var(--muted);font-size:14px}
+form,.api{border-top:1px solid var(--edge);padding-top:17px}
+.coords{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0}
+input[type=number]{width:100%;background:#0b1620;border:1px solid #354858;border-radius:8px;padding:8px 12px;font-size:16px;margin-top:5px;color:white}
+#apply{width:100%;background:var(--accent);color:#0d3029;margin-top:4px}
+.api{margin-top:20px}
+.api a{display:block;margin-top:8px;font:14px/1.65 Consolas,monospace;overflow-wrap:anywhere}
+footer{margin-top:14px;flex-wrap:wrap}
+@media(max-width:800px){
+ main{padding:14px;max-width:630px}header{margin:5px 0 16px}h1{font-size:19px}
+ .layout{grid-template-columns:1fr;gap:12px}article,aside{padding:14px}
+ article p{margin-top:9px;font-size:12px}.modes{margin-bottom:14px}figure{margin:10px 0}
+ #mark.spot{width:14px;height:14px}footer{gap:4px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="18" cy="18" r="12"/><circle cx="18" cy="18" r="3"/><path d="M18 1v9m0 16v9M1 18h9m16 0h9"/></svg><h1>热成像测温</h1></div>
+ <a href="/">返回控制台 ↗</a>
+</header>
+<div class="layout">
+<article>
+ <div class="row"><div class="brand"><h2>实时热图</h2><span id="live" class="live">连接中</span></div>
+ <label><input id="showGrid" type="checkbox"> 像素网格</label></div>
+ <figure id="view" aria-label="点击测温，拖动选择矩形区域">
+  <div class="layer"><canvas id="map" width="32" height="24"></canvas>
+  <div id="grid" hidden></div><div id="mark" hidden></div></div><div id="tip" hidden></div>
+  <div id="notice">等待热帧</div>
+ </figure>
+ <div class="legend"><span id="low">20 °C</span><i></i><span id="high">80 °C</span></div>
+ <p>点击选取单点，拖动框选区域。<span id="origin"></span></p>
+</article>
+<aside>
+ <div class="modes" role="group" aria-label="测温方式">
+  <button id="point" type="button">单点</button><button id="area" type="button">区域</button><button id="peak" type="button">全图最高</button>
+ </div>
+ <div class="row"><h2 id="title">单点温度</h2><small id="count"></small></div>
+ <div><output id="value">—</output><span class="unit">°C</span></div>
+ <small id="raw" hidden></small>
+ <div id="summary"></div>
+ <div id="details" hidden>
+  <div class="row"><span class="muted">最高温</span><b id="max"></b></div>
+  <div class="row"><span class="muted">最低温</span><b id="min"></b></div>
+ </div>
+ <form id="coords">
+  <h2>测温坐标</h2>
+  <div class="coords">
+   <label>X · 0–31<input id="x" type="number" min="0" max="31" required></label>
+   <label>Y · 0–23<input id="y" type="number" min="0" max="23" required></label>
+  </div>
+  <div class="coords" id="end" hidden>
+   <label>X2 · 0–31<input id="x2" type="number" min="0" max="31" required></label>
+   <label>Y2 · 0–23<input id="y2" type="number" min="0" max="23" required></label>
+  </div>
+  <button id="apply">应用坐标</button>
+ </form>
+ <div class="api">
+  <div class="row"><h2>HTTP 查询</h2><small>打开 JSON ↗</small></div>
+  <a id="url" target="_blank" rel="noopener"></a>
+ </div>
+</aside>
+</div>
+<footer><span>32 × 24 像素　原始采样</span><span id="frame"></span></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const view=$('view'),mark=$('mark'),tip=$('tip'),ctx=$('map').getContext('2d');
+const image=ctx.createImageData(32,24);
+const colors=[[6,12,74],[16,83,212],[0,214,238],[255,228,60],[255,119,18],[217,8,21]];
+let low=20,high=80,data=null,selection,drag=null,hover=null,rotation,profile,boot;
+const saved={point:{x:15,y:10},area:{x:10,y:6,x2:20,y2:14},peak:{x:0,y:0,x2:31,y2:23,mode:'max'}};
+const format=n=>(n/100).toFixed(2);
+const coords=(x,y)=>'('+x+', '+y+')';
+function read(i){
+ if(!data || !(data.getUint8(1536+(i>>3)) & (1<<(i&7))))return null;
+ return data.getInt16(2*i,true)*2;
+}
+function draw(){
+ for(let i=0;i<768;i++){
+  const t=read(i),q=Math.max(0,Math.min(5,5*(t/100-low)/(high-low))),k=Math.min(4,Math.floor(q));
+  for(let j=0;j<3;j++)image.data[4*i+j]=t===null?68:colors[k][j]+(q-k)*(colors[k+1][j]-colors[k][j]);
+  image.data[4*i+3]=255;
+ }
+ ctx.putImageData(image,0,0);
+}
+function sampleBox(box){
+ if(box.x2!==undefined||!profile||profile.window===1)return box;
+ const {x,y}=box,d=(profile.window-1)/2;
+ return {x:Math.max(0,x-d),y:Math.max(0,y-d),x2:Math.min(31,x+d),y2:Math.min(23,y+d)};
+}
+const signedRound=n=>Math.sign(n)*Math.round(Math.abs(n));
+function correct(raw){
+ if(!profile)return raw;
+ const {emissivity:e,background,gain,offset}=profile;
+ let base=raw;
+ if(e!==1){
+  const t=raw/100+273.15,power=(t**4-(1-e)*(background+273.15)**4)/e;
+  if(t<=0||power<=0)return NaN;
+  base=signedRound((Math.sqrt(Math.sqrt(power))-273.15)*100);
+ }
+ return signedRound(base*Math.round(gain*10000)/10000)+Math.round(offset*100);
+}
+function statistics({x,y,x2=x,y2=y}){
+ let sum=0,n=0,min,max;
+ const samples=[];
+ for(let row=Math.min(y,y2);row<=Math.max(y,y2);row++){
+  for(let col=Math.min(x,x2);col<=Math.max(x,x2);col++){
+   const t=read(row*32+col);
+   if(t===null)continue;
+   if(!min||t<min.t)min={x:col,y:row,t};
+   if(!max||t>max.t)max={x:col,y:row,t};
+   sum+=t;n++;
+   if(profile?.trim)samples.push(t);
+  }
+ }
+ const cut=Math.floor(n*(profile?.trim||0)/100);
+ if(cut){
+  samples.sort((a,b)=>a-b);
+  for(let i=0;i<cut;i++)sum-=samples[i]+samples[n-1-i];
+ }
+ return {min,max,n,avg:n?signedRound(sum/(n-2*cut)):null};
+}
+function marker({x,y,x2,y2}){
+ const box=x2!==undefined;
+ mark.classList.toggle('spot',!box);
+ mark.style.left=(box?Math.min(x,x2):x+.5)/32*100+'%';
+ mark.style.top=(box?Math.min(y,y2):y+.5)/24*100+'%';
+ mark.style.width=box?(1+Math.abs(x-x2))/32*100+'%':'';
+ mark.style.height=box?(1+Math.abs(y-y2))/24*100+'%':'';
+}
+function refresh(){
+ const {kind,box}=selection,{x,y,x2,y2}=box;
+ const area=kind==='area',peak=kind==='peak';
+ const region=sampleBox(box);
+ $('title').textContent={point:region.x2===undefined?'单点温度':'窗口平均温度',area:'区域平均温度',peak:'全图最高温度'}[kind];
+ const {min,max,avg,n}=statistics(region);
+ const raw=peak?max?.t:avg,value=n?correct(raw):NaN;
+ const valid=Number.isFinite(value)&&(!area||Number.isFinite(correct(min.t)));
+ const extreme=p=>p&&Number.isFinite(correct(p.t))?format(correct(p.t))+' °C　'+coords(p.x,p.y):'—';
+ $('value').textContent=valid?format(value):'—';
+ $('raw').hidden=!profile||!n;
+ if(!$('raw').hidden)$('raw').textContent='原始 '+format(raw)+' °C · '+profile.name;
+ $('max').textContent=extreme(max);$('min').textContent=extreme(min);
+ $('count').textContent=!peak&&region.x2!==undefined&&data?n+' / '+((Math.abs(region.x-region.x2)+1)*(Math.abs(region.y-region.y2)+1))+' 有效点':'';
+ let label=peak?(n?'热点 '+coords(max.x,max.y):'全图'):coords(x,y)+(area?' → '+coords(x2,y2):'');
+ if(!data)label+=' · 暂无数据';
+ else if(!n)label+=' · 无有效像素';
+ else if(!valid)label+=' · 补偿无效';
+ $('summary').textContent=label;
+ mark.hidden=!data||(!n&&peak);
+ if(!mark.hidden)marker(peak?max:region);
+ showTip();
+}
+function select(kind,box=saved[kind]){
+ saved[kind]=box;
+ selection={kind,box};
+ for(const k of Object.keys(saved))$(k).setAttribute('aria-pressed',String(kind===k));
+ $('details').hidden=$('end').hidden=kind!=='area';
+ $('coords').hidden=kind==='peak';
+ for(const id of ['x','y','x2','y2']){
+  $(id).disabled=kind==='peak'||(kind==='point'&&id.length===2);
+  $(id).value=box[id]??'';
+ }
+ const url='/api/measure?'+new URLSearchParams(box);
+ $('url').textContent=url;$('url').href=url;
+ refresh();
+}
+for(const k of Object.keys(saved))$(k).onclick=()=>select(k);
+$('coords').onsubmit=e=>{
+ e.preventDefault();
+ const box={x:$('x').valueAsNumber,y:$('y').valueAsNumber};
+ if(selection.kind==='area')Object.assign(box,{x2:$('x2').valueAsNumber,y2:$('y2').valueAsNumber});
+ select(selection.kind,box);
+};
+$('showGrid').onchange=e=>$('grid').hidden=!e.target.checked;
+function locationAt(e){
+ const r=view.getBoundingClientRect();
+ const px=e.clientX-r.left,py=e.clientY-r.top;
+ const portrait=rotation%180===90;
+ const cols=portrait?24:32,rows=portrait?32:24;
+ const u=Math.min(cols-1,Math.max(0,Math.floor(px*cols/r.width)));
+ const v=Math.min(rows-1,Math.max(0,Math.floor(py*rows/r.height)));
+ // Invert the display transform after quantizing to the visible pixel grid.
+ if(rotation===90)return {x:v,y:23-u,px,py};
+ if(rotation===180)return {x:31-u,y:23-v,px,py};
+ if(rotation===270)return {x:31-v,y:u,px,py};
+ return {x:u,y:v,px,py};
+}
+function showTip(){
+ tip.hidden=!hover||!data||!!drag;
+ if(tip.hidden)return;
+ const {x,y,px,py}=hover,t=read(y*32+x);
+ tip.textContent=coords(x,y)+'　'+(t===null?'无效点':(profile?'原始 ':'')+format(t)+' °C');
+ tip.style.left=Math.max(0,Math.min(px+12,view.clientWidth-tip.offsetWidth-3))+'px';
+ tip.style.top=(py>43?py-tip.offsetHeight-10:py+15)+'px';
+}
+function pick(e){
+ const {x,y}=drag,{x:x2,y:y2}=locationAt(e);
+ if(x===x2&&y===y2)select('point',{x,y});
+ else select('area',{x,y,x2,y2});
+}
+view.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0||rotation===undefined)return;
+ view.setPointerCapture(e.pointerId);
+ drag=locationAt(e);hover=null;pick(e);
+};
+view.onpointermove=e=>{
+ if(!e.isPrimary)return;
+ if(drag)pick(e);
+ else if(e.pointerType==='mouse'){hover=locationAt(e);showTip()}
+};
+view.onpointerup=e=>{
+ if(!drag||!e.isPrimary)return;
+ pick(e);drag=null;
+};
+view.onlostpointercapture=view.onpointercancel=()=>{drag=null;hover=null;showTip()};
+view.onpointerleave=()=>{hover=null;showTip()};
+select('point');
+
+// Only one frame request is active. Never show a stale reading under a live marker.
+let seq=0,timer,expiry,controller;
+function unavailable(message){
+ clearTimeout(expiry);
+ data=null;seq=0;
+ $('notice').textContent=message;$('notice').hidden=false;
+ $('live').textContent='暂停';$('live').className='live fault';
+ $('frame').textContent='';
+ refresh();
+}
+async function poll(){
+ if(document.hidden)return;
+ const request=new AbortController();
+ controller=request;
+ const timeout=setTimeout(()=>request.abort(),1200);
+ let delay=350;
+ try{
+  if(rotation===undefined){
+   const cfg=await fetch('/api/config',{cache:'no-store',signal:request.signal});
+   if(!cfg.ok)throw Error();
+   const c=await cfg.json();
+   if(controller!==request)return;
+   low=c.low;high=c.high;rotation=c.web_rotation||0;
+   boot=c.boot_id;
+   profile=c.active_profile?Object.fromEntries(['name','emissivity','background','gain','offset','window','trim']
+    .map(k=>[k,c['p'+c.active_profile+'_'+k]])):null;
+   view.classList.toggle('portrait',rotation%180===90);
+   view.style.setProperty('--angle',rotation+'deg');
+   $('low').textContent=low+' °C';$('high').textContent=high+' °C';
+   const corner={0:'左上',90:'右上',180:'右下',270:'左下'}[rotation];
+   $('origin').textContent='顺时针 '+rotation+'°，原点 (0, 0) 在'+corner+'角。';
+  }
+  const headers=seq?{'X-Frame-Seq':String(seq)}:{};
+  const start=performance.now();
+  const res=await fetch('/api/frame',{cache:'no-store',headers,signal:request.signal});
+  if(!res.ok)throw Error();
+  const body=await res.arrayBuffer();
+  if(request!==controller)return;
+  const state=res.headers.get('X-Sensor-State');
+  if(boot&&res.headers.get('X-Boot-Id')!==boot)throw Error();
+  const age=Number(res.headers.get('X-Frame-Age-Ms')??NaN),next=Number(res.headers.get('X-Frame-Seq'));
+  if(state!=='ready'||!next||!Number.isFinite(age)||age<0||age>250){
+   unavailable(({fault:'探头故障',paused:'采集暂停',warming_up:'探头准备中'})[state]||'等待有效热帧');
+   return;
+  }
+  // Aim just after the next 125 ms sample and up to 60 ms sensor readout.
+  delay=Math.max(25,Math.min(125,185-age-(performance.now()-start)/2));
+  if(res.status===204||next===seq)return;
+  if(body.byteLength!==1632)throw Error();
+  data=new DataView(body);seq=next;
+  $('notice').hidden=true;$('live').className='live ready';$('live').textContent='采集中';
+  $('frame').textContent='帧号 #'+seq+'　采样帧龄 '+age+' ms';
+  draw();refresh();
+  clearTimeout(expiry);
+  expiry=setTimeout(()=>unavailable('画面冻结 · 等待新帧'),250-age);
+ }catch{
+  if(request===controller){rotation=undefined;unavailable('连接中断 · 正在重试')}
+ }finally{
+  clearTimeout(timeout);
+  if(request===controller)timer=setTimeout(poll,delay);
+ }
+}
+document.addEventListener('visibilitychange',()=>{
+ clearTimeout(timer);
+ controller?.abort();controller=null;
+ if(document.hidden){rotation=undefined;unavailable('等待新帧')}
+ else poll();
+});
+poll();
+</script>
+</body>
+</html>

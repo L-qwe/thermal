@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>热成像终端 · 本地控制台</title>
+<style>
+:root{color-scheme:dark;--bg:#0d141b;--panel:#151f29;--line:#2b3b49;--text:#e9f1f6;--muted:#9cabb9;--accent:#51e0b7;--red:#ff8585}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1120px;padding:26px;margin:auto}header,.row,.spread,nav,.tools,.legend{display:flex;align-items:center;gap:12px}
+header,.row,.spread,.legend{justify-content:space-between}.brand{display:flex;align-items:center;gap:14px}
+svg{color:var(--accent);width:46px;height:46px}h1,h2,p{margin:0}h1{font-size:22px}h2{font-size:17px;margin-bottom:16px}.spread h2{margin:0}
+small,p,label,span,footer{color:var(--muted);overflow-wrap:anywhere}small{font-size:13px}p{margin-bottom:14px;font-size:14px}
+nav{border-bottom:1px solid var(--line);padding:18px 0 13px;gap:5px;overflow-x:auto;margin-bottom:20px}
+a,button,input,select{color:inherit;font:inherit;border:1px solid #354858;border-radius:9px;padding:9px 14px;background:#0e1821}
+a,button{cursor:pointer;white-space:nowrap;text-decoration:none;background:#233340}button:hover{border-color:var(--accent)}button:disabled{opacity:.45}
+a{background:transparent;border:0;color:var(--muted)}a.active{background:#203c37;color:var(--accent)}.primary{background:var(--accent);color:#10251f;font-weight:650;border-color:var(--accent)}
+input,select{width:100%;margin-top:6px;color:var(--text);min-width:0}input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);vertical-align:middle;margin:0 8px 2px 0}
+input:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--accent)}
+.panel,.stats{padding:21px;background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:18px;min-width:0}
+.stats,.grid,.layout{display:grid;gap:18px}.stats{grid-template-columns:repeat(4,1fr)}
+.stats div{padding-left:14px;border-left:2px solid #344654;font-size:18px}.stats small{display:block;margin-bottom:3px}
+.ok{color:var(--accent)}.bad{color:var(--red)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1.25fr 1fr}
+.full{grid-column:1/-1}.tools{flex-wrap:wrap;margin-top:20px}.row{padding:8px 0;border-bottom:1px solid #24323e}
+.row:last-child{border:0}.row b{max-width:68%;overflow-wrap:anywhere;font-weight:500;text-align:right}
+#temp{font-size:44px;color:var(--accent);font-variant-numeric:tabular-nums;line-height:1.4}
+#areaTemps{display:grid;grid-template-columns:repeat(3,1fr);margin:14px 0 6px;container-type:inline-size}
+#areaTemps strong{display:block;font-size:clamp(14px,5.6cqi,24px);font-variant-numeric:tabular-nums}
+#maxTemp{color:var(--red)}#minTemp{color:#81caff}#avgTemp{color:var(--accent)}
+.pill{border:1px solid var(--line);border-radius:18px;padding:5px 11px;font-size:13px}
+figure{position:relative;margin:16px 0 10px;aspect-ratio:4/3;background:#0b131a;border-radius:9px;overflow:hidden}
+.layer{position:absolute;left:50%;top:50%;width:100%;height:100%;transform:translate(-50%,-50%) rotate(var(--angle,0deg))}
+figure.portrait{aspect-ratio:3/4;max-width:max(280px,calc(75svh - 180px));margin-inline:auto}
+.portrait .layer{width:calc(400% / 3);height:75%}
+canvas{width:100%;height:100%;image-rendering:pixelated;display:block}#empty,#marker{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);white-space:nowrap}
+#empty{background:#09131ad9;padding:6px 16px;border-radius:8px;color:white}#marker{font:32px/1 monospace;text-shadow:0 1px 3px black;color:white}
+#marker.area{border:2px solid white;box-shadow:inset 0 0 0 1px #0009,0 0 0 1px #0009;transform:none;font-size:0}
+.legend i{height:8px;border-radius:8px;flex:1;background:linear-gradient(90deg,#060c4a,#1053d4,#00d6ee,#ffe43c,#ff7712,#d90815)}
+.legend{font-size:13px}.tools small{flex:1;min-width:140px}code,pre{font:13px/1.8 Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+.preview{margin-top:10px;flex-wrap:wrap;gap:4px;font-size:13px;font-variant-numeric:tabular-nums}
+pre{padding:14px;background:#0b131a;border-radius:9px}#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;background:#203c37;padding:12px 18px;border-radius:10px;border:1px solid var(--accent);z-index:3}
+#toast.bad{background:#43232c;border-color:var(--red)}footer{font-size:13px}.muted{font-size:13px}
+#calPanel .spread{margin-bottom:16px}#calPanel small{font-size:12px}
+#calPanel label small{float:right;line-height:24px}
+#calPanel .spread label{color:var(--accent)}
+#fit{border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
+#fit summary{cursor:pointer;color:var(--accent)}#pairs{margin-top:12px;gap:6px 12px}
+#pairs input{margin:0}#fit .tools{margin-top:12px}
+#fitResult{display:block;margin-top:8px}#profileName{min-width:0}
+#thermalForm>.tools{position:sticky;bottom:0;background:var(--bg);padding:12px 0;margin-top:-12px;border-top:1px solid var(--line)}
+[hidden]{display:none!important}
+@media(max-width:760px){main{padding:15px}.layout{display:block}.stats{grid-template-columns:1fr 1fr;gap:14px}.panel,.stats{padding:16px}nav{gap:0;justify-content:space-between}a{padding:9px 6px;font-size:clamp(12px,3.5vw,15px)}h1{font-size:18px}header .pill{display:none}header .pill.bad{display:block;white-space:nowrap}svg{width:38px}.grid{gap:13px}.grid .wide{grid-column:1/-1}.stats div{font-size:16px}.row{font-size:14px}.tools{gap:8px}.brand{gap:10px}#temp{font-size:36px}}
+</style></head>
+<body><main>
+<header><div class="brand"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M16 5H9Q5 5 5 9V16M32 5H39Q43 5 43 9V16M5 32V39Q5 43 9 43H16M43 32V39Q43 43 39 43H32"/><circle cx="24" cy="24" r="11"/><circle cx="24" cy="24" r="4" fill="currentColor"/></svg>
+<div><h1 id="title">热成像终端</h1><small id="identity">正在读取设备信息…</small></div></div><span class="pill" id="link">连接中</span></header>
+<nav><a href="#overview">实时总览</a><a href="#config">热成像</a><a href="#wifi">Wi-Fi</a><a href="#mqtt">系统配置</a><a href="#ota">固件升级</a></nav>
+<section id="overview">
+<div class="stats"><div><small>探头</small><b id="sensor">—</b></div><div><small>Wi-Fi</small><b id="wifiState">—</b></div><div><small>MQTT</small><b id="broker">—</b></div><div><small>时钟</small><b id="clock">—</b></div></div>
+<div class="layout"><article class="panel">
+<div class="spread"><h2>实时热图</h2><a class="active" href="/api/measure">交互测温 ↗</a></div>
+<figure id="preview"><div class="layer"><canvas id="map" width="32" height="24"></canvas><span id="marker" hidden>+</span></div><span id="empty">等待有效帧</span></figure>
+<div class="legend"><span id="cold">20 °C</span><i></i><span id="hot">80 °C</span></div>
+<small id="frameNo" title="最新收到的采样帧号和设备发送时的帧龄">32 × 24</small>
+<div class="spread preview"><label title="缓冲约 0.3 秒，仅平滑画面，不改变测温值"><input type="checkbox" id="smooth" checked>平滑插帧</label><small id="rates">接收 — · 显示 — FPS</small></div>
+</article><div>
+<article class="panel"><div class="spread"><h2 id="measurement">最近测点</h2><small id="when">暂无请求</small></div>
+<strong id="temp">—</strong>
+<div id="areaTemps" hidden>
+<div><small>最高温</small><strong id="maxTemp"></strong></div>
+<div><small>最低温</small><strong id="minTemp"></strong></div>
+<div><small>平均温</small><strong id="avgTemp"></strong></div>
+</div>
+<div class="row" id="rawRow" hidden><span id="rawLabel">原始温度</span><b id="rawTemp"></b></div>
+<div class="row"><span>热像素坐标</span><b id="point">—</b></div>
+<div class="row" id="pixelsRow" hidden><span>有效像素 / 总数</span><b id="pixels"></b></div>
+<div class="row"><span>采样帧号</span><b id="sample">—</b></div></article>
+<article class="panel"><h2>运行状态</h2><div id="calStatus"></div><div id="summary"></div></article></div></div>
+<details class="panel"><summary>设备信息与诊断</summary><div id="details"></div></details>
+</section>
+<section id="config" hidden><form id="thermalForm">
+<article class="panel" id="calPanel">
+<div class="spread"><h2>测温校准</h2><label><input type="checkbox" id="enableCal">启用校准</label></div>
+<div class="grid">
+<label>材料方案<select id="profileIndex"></select></label>
+<label>方案名称<input id="profileName" data-field="name" maxlength="16" required></label>
+<label>发射率 <small>表面特性</small><input data-field="emissivity" type="number" min="0.5" max="1" step="0.001" required></label>
+<label>背景反射温度 °C<input data-field="background" type="number" min="-20" max="150" step="0.1" required></label>
+<label>系数 K <small>调斜率</small><input data-field="gain" type="number" min="0.5" max="1.5" step="0.0001" required></label>
+<label>偏移 B °C <small>调温差</small><input data-field="offset" type="number" min="-20" max="20" step="0.01" required></label>
+<label>单点窗口<select data-field="window"><option value="1">1 × 1</option><option value="3">3 × 3</option><option value="5">5 × 5</option><option value="7">7 × 7</option></select></label>
+<label>两端各去除 %<input data-field="trim" type="number" min="0" max="40" required></label>
+<label>开机预热（秒）<input data-field="warmup" type="number" min="0" max="600" required></label>
+<label>当前生效<input id="applied" readonly></label>
+</div>
+<details id="fit"><summary>多点标定 · 自动计算 K、B</summary>
+<div class="grid" id="pairs"><small>原始温度 °C</small><small>参考温度 °C</small></div>
+<div class="tools"><button type="button" id="fitRun">计算并填入</button><button type="button" id="clearFit">清空测点</button><small>至少两组 · 保存后生效</small></div>
+<output id="fitResult" aria-live="polite"></output>
+</details></article>
+<article class="panel"><h2>热图与显示</h2>
+<p>色阶仅改颜色 · 镜像后复核坐标</p>
+<div class="grid">
+<label>色阶下限 °C<input type="number" name="low" min="-100" max="599" required></label>
+<label>色阶上限 °C<input type="number" name="high" min="-99" max="600" required></label>
+<label>背光亮度 %<input type="number" name="brightness" min="1" max="100" required></label>
+<label>标定编号<input name="calibration" maxlength="48"></label>
+<label>Web 热成像旋转角度<select name="web_rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+<label>显示屏旋转角度<select name="lcd_rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+<small class="full">顺时针旋转 · 坐标不变</small>
+<label><input type="checkbox" name="flip_x">左右镜像</label><label><input type="checkbox" name="flip_y">上下镜像</label>
+<label class="full"><input type="checkbox" name="pattern">LCD 显示测试图</label></div></article>
+<div class="tools"><button class="primary">保存并重启</button><small id="saveNote"></small></div></form></section>
+<section id="wifi" hidden>
+<form class="panel" id="connect"><h2>连接 2.4 GHz Wi-Fi</h2><p id="station"></p><div class="grid"><label class="wide">网络名称 SSID<input name="ssid" maxlength="32" required placeholder="也可手动输入隐藏网络"></label><label class="wide">网络密码<input name="password" type="password" maxlength="64" placeholder="开放网络留空"></label></div>
+<div class="tools"><button class="primary">保存并连接</button><button type="button" id="scan">扫描网络</button><small id="phase"></small></div><div id="networks"></div></form>
+<article class="panel"><h2>蓝牙配网</h2><p id="pair"></p>开机后长按 BOOT 约 2 秒，开放 3 分钟配网窗口。配网成功后自动关闭写入。</article></section>
+<section id="mqtt" hidden>
+<form id="system"><article class="panel"><h2>设备与热点</h2><div class="grid">
+<label class="wide">设备名称<input name="name" required></label>
+<label class="wide">设备 ID<input name="device" pattern="[a-z0-9\-]{1,32}" required></label>
+<label class="wide">热点名称<input name="ap" required></label>
+<label class="wide">NTP 服务器<input name="ntp" required></label></div></article>
+<article class="panel"><h2>MQTT 服务器</h2><div class="grid">
+<label class="wide">Broker 主机<input name="host" placeholder="域名或 IP，留空停用"></label>
+<label>端口<input type="number" name="port" min="1" max="65535" required></label>
+<label class="wide">用户名<input name="user"></label><label class="wide">密码<input type="password" name="password" placeholder="留空保留"></label>
+<label class="full"><input type="checkbox" id="clearPass">清除已存 MQTT 密码</label></div>
+<div class="grid">
+<label class="full">发布 Topic（设备 → 后端）<input name="pub_topic" required maxlength="128" spellcheck="false" autocapitalize="off" autocomplete="off"><small id="pubPreview"></small></label>
+<label class="full">订阅 Topic（后端 → 设备）<input name="sub_topic" required maxlength="128" spellcheck="false" autocapitalize="off" autocomplete="off"><small id="subPreview"></small></label>
+</div>
+<div class="tools"><button type="button" id="resetTopics">恢复默认 Topic</button><small>收发可用同一路径。{MAC} 带冒号，MAC 不带冒号，均为大写。展开后最多 128 字节，不支持 + 和 #。</small></div>
+<small>MQTT 3.1.1 · QoS 1 · TCP 明文连接。保存并重启后生效。</small></article>
+<article class="panel"><h2>网络地址</h2><div class="grid"><label class="full"><input type="checkbox" name="fixed_ip">使用静态 IP</label>
+<label>IP 地址<input name="ip"></label><label>网关<input name="gateway"></label><label>子网掩码<input name="mask"></label><label>DNS<input name="dns"></label></div>
+<div class="tools"><button class="primary">保存并重启</button></div></article></form></section>
+<section id="ota" hidden><form id="upgrade" class="panel"><h2>固件升级</h2>
+<p>填写设备可访问的 HTTP 应用镜像地址。请勿使用 factory 合并镜像。升级期间暂停采集，请保持供电。失败后恢复采集，成功后自动重启。</p>
+<div class="grid"><label class="full">固件 URL<input name="url" type="url" pattern="http://.+" required placeholder="http://…/thermal_ota.bin"></label>
+<label class="wide">大小（字节，可选）<input type="number" name="size" min="1" max="6291456"></label>
+<label class="wide">MD5（可选）<input name="md5" pattern="[A-Fa-f0-9]{32}"></label></div>
+<div class="tools"><button class="primary">开始升级</button><button id="restart" type="button">重启终端</button><small id="otaStatus"></small></div></form></section>
+<footer id="footer"></footer></main>
+<div id="toast" hidden role="status"></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),txt=(id,value)=>$(id).textContent=value;
+let config={},timer,loaded=false;
+function toast(msg,bad=false){clearTimeout(timer);txt('toast',msg);$('toast').className=bad?'bad':'';$('toast').hidden=false;timer=setTimeout(()=>$('toast').hidden=true,4500)}
+function route(){
+ const links=document.querySelectorAll('nav a');
+ const hash=[...links].some(a=>a.hash===location.hash)?location.hash:'#overview';
+ for(const a of links)a.classList.toggle('active',a.hash===hash);
+ for(const s of document.querySelectorAll('section'))s.hidden='#'+s.id!==hash;
+ syncPreview();
+}
+async function api(path,data){
+ const options={cache:'no-store',signal:AbortSignal.timeout(8000)};
+ if(data){
+  Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ }
+ const r=await fetch('/api/'+path,options);
+ const o=await r.json();
+ if(!r.ok)throw Error(({busy:'设备忙，请稍后重试',device_busy:'设备忙，请稍后重试',invalid_config:'配置无效，请检查长度、地址和取值',invalid_ota_url:'请核对 HTTP 升级地址和参数',invalid_md5:'MD5 格式无效',invalid_file_size:'镜像大小无效',wifi_not_connected:'请先连接 Wi-Fi',scan_busy:'正在连接，请稍后扫描'})[o.error]||o.error||'请求失败');
+ return o;
+}
+function rows(id,items){
+ $(id).replaceChildren();
+ for(const [k,v] of items){
+  const row=document.createElement('div'),a=document.createElement('span'),b=document.createElement('b');
+  row.className='row';a.textContent=k;b.textContent=v;row.append(a,b);$(id).append(row);
+ }
+}
+const fields=$('system').elements;
+function expandTopic(topic){
+ const mac=config.mac_address||'';
+ return topic.replaceAll('{MAC}',mac).replaceAll('MAC',mac.replaceAll(':',''));
+}
+function topics(reset=false){
+ for(const name of ['pub','sub']){
+  const input=fields[name+'_topic'];
+  if(reset)input.value='self_device/thermal/{MAC}';
+  txt(name+'Preview','实际路径  '+expandTopic(input.value));
+ }
+}
+fields.pub_topic.oninput=fields.sub_topic.oninput=()=>topics();
+$('resetTopics').onclick=()=>topics(true);
+function validTopics(pub,sub){
+ for(const topic of [pub,sub]){
+  if(!topic||/^ | $|[+#\x00-\x1f\x7f]/.test(topic))return toast('Topic 不能含首尾空格、控制字符、+ 或 #',true);
+  if(new TextEncoder().encode(expandTopic(topic)).length>128)return toast('Topic 展开后超过 128 个 UTF-8 字节',true);
+ }
+ return true;
+}
+const profileInputs=[...document.querySelectorAll('#calPanel [data-field]')];
+const profileIndex=$('profileIndex'),pairs=[];
+let editing=1,drafts={};
+for(let i=1;i<=5;i++){
+ const pair=[];
+ for(const kind of ['原始温度','参考温度']){
+  const el=document.createElement('input');
+  el.type='number';el.step='any';el.placeholder='第 '+i+' 组';
+  el.setAttribute('aria-label',kind+i);
+  $('pairs').append(el);pair.push(el);
+ }
+ pairs.push(pair);
+}
+function saveDraft(){
+ for(const el of profileInputs){
+  if(!el.reportValidity())return false;
+  if(el.type==='text'&&(!el.value.trim()||new TextEncoder().encode(el.value).length>48)){
+   toast('请检查方案名称',true);return false;
+  }
+  drafts['p'+editing+'_'+el.dataset.field]=el.type==='text'?el.value.trim():Number(el.value);
+ }
+ return true;
+}
+function saveNote(){
+ txt('saveNote',$('enableCal').checked?'启用方案 '+editing+' · 重启后预热 '+profileField('warmup').value+' 秒':'校准关闭 · 保留方案');
+}
+function profileField(key){return profileInputs.find(el=>el.dataset.field===key)}
+function showProfile(i){
+ editing=i;
+ profileIndex.replaceChildren();
+ for(let j=1;j<=4;j++)profileIndex.add(new Option(j+' · '+drafts['p'+j+'_name'],j));
+ profileIndex.value=i;
+ for(const el of profileInputs)el.value=drafts['p'+i+'_'+el.dataset.field];
+ $('clearFit').click();saveNote();
+}
+function initProfiles(){
+ const defaults={name:'EVA',emissivity:0.95,background:25,gain:1,offset:0,window:5,trim:20,warmup:180};
+ for(let j=1;j<=4;j++)for(const [k,v] of Object.entries(defaults)){
+  const key='p'+j+'_'+k;
+  drafts[key]=config[key]??(k==='name'?v+' '+j:v);
+ }
+ $('enableCal').checked=!!config.active_profile;
+ $('applied').value=config.active_profile?drafts['p'+config.active_profile+'_name']:'关闭';
+ showProfile(config.active_profile||1);
+}
+profileIndex.onchange=()=>{
+ if(!saveDraft()){profileIndex.value=editing;return}
+ showProfile(Number(profileIndex.value));
+};
+$('calPanel').oninput=e=>{
+ txt('fitResult','');saveNote();
+ if(e.target.id==='profileName')profileIndex.selectedOptions[0].text=editing+' · '+e.target.value;
+};
+$('clearFit').onclick=()=>{
+ for(const el of pairs.flat())el.value='';
+ txt('fitResult','');
+};
+$('pairs').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('fitRun').click()}};
+const roundSigned=n=>Math.sign(n)*Math.round(Math.abs(n));
+function compensate(raw,e,bg){
+ const t=raw+273.15;
+ if(e===1)return raw;
+ const power=(t**4-(1-e)*(bg+273.15)**4)/e;
+ return power>0&&t>0?roundSigned((Math.sqrt(Math.sqrt(power))-273.15)*100)/100:NaN;
+}
+$('fitRun').onclick=()=>{
+ const fail=msg=>{$('fitResult').className='bad';txt('fitResult',msg)};
+ const get=k=>profileField(k).valueAsNumber;
+ if(!profileField('emissivity').reportValidity()||!profileField('background').reportValidity())return;
+ const points=[];
+ for(const [raw,ref] of pairs){
+  if(!raw.reportValidity()||!ref.reportValidity())return;
+  if(!raw.value&&!ref.value)continue;
+  const x=compensate(raw.valueAsNumber,get('emissivity'),get('background')),y=ref.valueAsNumber;
+  if(!Number.isFinite(x)||!Number.isFinite(y))return fail('请核对成对温度与背景');
+  points.push([x,y]);
+ }
+ const n=points.length;
+ if(n<2)return fail('至少填写两组');
+ const mean=i=>points.reduce((s,p)=>s+p[i],0)/n;
+ const mx=mean(0),my=mean(1);
+ const variance=points.reduce((s,[x])=>s+(x-mx)**2,0);
+ if(variance<0.5)return fail('请拉开温度间距');
+ const k=roundSigned(points.reduce((s,[x,y])=>s+(x-mx)*(y-my),0)/variance*10000)/10000;
+ const b=roundSigned((my-k*mx)*100)/100;
+ if(!(k>=0.5&&k<=1.5&&Math.abs(b)<=20))return fail('系数越界，请复核测点');
+ profileField('gain').value=k.toFixed(4);profileField('offset').value=b.toFixed(2);
+ const scaledK=roundSigned(k*10000);
+ const max=Math.max(...points.map(([x,y])=>Math.abs(roundSigned(roundSigned(x*100)*scaledK/10000)/100+b-y)));
+ $('fitResult').className=max>2?'bad':'ok';
+ txt('fitResult','K '+k.toFixed(4)+' · B '+b.toFixed(2)+' · 拟合最大误差 '+max.toFixed(2)+' °C');
+};
+async function setup(){
+ config=await api('config');
+ initProfiles();
+ $('preview').classList.toggle('portrait',config.web_rotation%180===90);
+ $('preview').style.setProperty('--angle',(config.web_rotation||0)+'deg');
+ for(const f of [$('system'),$('thermalForm')])for(const e of f.elements)if(Object.hasOwn(config,e.name)){
+  if(e.type==='checkbox')e.checked=config[e.name];else e.value=config[e.name];
+ }
+ txt('cold',config.low+' °C');txt('hot',config.high+' °C');topics();loaded=true;
+ syncPreview();
+}
+function flag(id,ok,yes='已连接',no='未连接'){txt(id,ok?yes:no);$(id).className=ok?'ok':'bad'}
+const stops=[[6,12,74],[16,83,212],[0,214,238],[255,228,60],[255,119,18],[217,8,21]];
+const ctx=$('map').getContext('2d'),image=ctx.createImageData(32,24);
+// Allow one sample interval, sensor readout and roughly 100 ms of delivery jitter.
+const sampleMs=125,paintMs=1000/30,bufferMs=300,staleMs=500;
+const frames=[];
+let active=false,request,fetchTimer,animation,markerTimer,markerUntil=0;
+let offset,expires,nextPaint,lastPaint,statsStart,received,drawn;
+
+function draw(a,b,mix){
+ for(let i=0;i<768;i++){
+  const mask=1<<(i&7),at=1536+(i>>3);
+  const valid=a.getUint8(at)&b.getUint8(at)&mask;
+  const t=(a.getInt16(2*i,true)*(1-mix)+b.getInt16(2*i,true)*mix)/50;
+  const q=Math.max(0,Math.min(5,5*(t-config.low)/(config.high-config.low))),k=Math.min(4,Math.floor(q));
+  for(let j=0;j<3;j++)image.data[4*i+j]=valid?stops[k][j]+(q-k)*(stops[k+1][j]-stops[k][j]):68;
+  image.data[4*i+3]=255;
+ }
+ ctx.putImageData(image,0,0);drawn++;
+}
+function resetPreview(message){
+ // A frozen picture should show the last real sample, not an intermediate temperature.
+ const last=frames[frames.length-1];
+ if(active&&last&&lastPaint!==last.ms)draw(last.data,last.data,0);
+ frames.length=0;lastPaint=-1;nextPaint=0;received=drawn=0;statsStart=performance.now();
+ $('marker').hidden=true;$('empty').hidden=false;txt('empty',message);
+ txt('frameNo','32 × 24');txt('rates','接收 — · 显示 — FPS');
+}
+function render(now){
+ animation=requestAnimationFrame(render);
+ if(!frames.length)return;
+ if(now>=expires){resetPreview('画面冻结 · 等待新帧');return}
+ if(now+1<nextPaint)return;
+ // Skip missed ticks without drifting or doing a burst of catch-up paints.
+ nextPaint+=(1+Math.floor((now+1-nextPaint)/paintMs))*paintMs;
+ // Play on the sensor timeline. Hold at the newest sample, never extrapolate.
+ const latest=frames[frames.length-1];
+ const target=$('smooth').checked?now-offset-bufferMs:latest.ms;
+ const time=Math.max(lastPaint,frames[0].ms,Math.min(target,latest.ms));
+ while(frames.length>1&&frames[1].ms<=time)frames.shift();
+ if(time!==lastPaint){
+  const a=frames[0],b=frames[1]||a;
+  draw(a.data,b.data,a===b?0:(time-a.ms)/(b.ms-a.ms));
+  lastPaint=time;
+  $('empty').hidden=true;$('marker').hidden=now>=markerUntil;
+ }
+ const elapsed=now-statsStart;
+ if(elapsed>=2000){
+  txt('rates','接收 '+(received*1000/elapsed).toFixed(1)+' · 显示 '+Math.round(drawn*1000/elapsed)+' FPS');
+  received=drawn=0;statsStart=now;
+ }
+}
+async function fetchFrame(){
+ const controller=new AbortController();
+ request=controller;
+ const timeout=setTimeout(()=>controller.abort(),1200);
+ let delay=300;
+ try{
+  const last=frames[frames.length-1],start=performance.now();
+  const headers=last?{'X-Frame-Seq':String(last.seq)}:{};
+  const res=await fetch('/api/frame',{cache:'no-store',headers,signal:controller.signal});
+  if(!res.ok)throw Error('frame');
+  const data=new DataView(await res.arrayBuffer());
+  if(request!==controller)return;
+  const now=performance.now(),age=Number(res.headers.get('X-Frame-Age-Ms'));
+  const seq=Number(res.headers.get('X-Frame-Seq')),ms=Number(res.headers.get('X-Frame-Ms'));
+  const state=res.headers.get('X-Sensor-State');
+  if(state!=='ready'||!seq||age>=staleMs){
+   resetPreview(state==='paused'?'升级中 · 采集暂停':state==='fault'?'画面冻结 · 等待探头恢复':age>=staleMs?'画面冻结 · 等待新帧':'等待有效帧');
+   return;
+  }
+  // Aim just after the next 8 Hz sample finishes its I²C read, with one request in flight.
+  delay=Math.max(25,Math.min(sampleMs,sampleMs+60-age-(now-start)/2));
+  if(res.status===204||seq===last?.seq){
+   if(age>sampleMs+60)delay=sampleMs;
+   return;
+  }
+  if(data.byteLength!==1632)throw Error('frame size');
+  if(last&&(ms<=last.ms||ms-last.ms>=staleMs))resetPreview('等待有效帧');
+  // Minimum observed transport delay gives a stable clock mapping despite Wi-Fi jitter.
+  const estimate=now-age-ms;
+  offset=frames.length?Math.min(offset+0.1,estimate):estimate;
+  expires=offset+ms+staleMs;
+  if(now>=expires){resetPreview('画面冻结 · 等待新帧');return}
+  frames.push({seq,ms,data});received++;
+  if(frames.length>4)frames.shift();
+  txt('frameNo','最新 #'+seq+' · '+age+' ms');
+ }catch(e){
+  if(frames.length)delay=sampleMs;
+  else if(request===controller)resetPreview('连接中断 · 正在重试');
+ }finally{
+  clearTimeout(timeout);
+  if(request===controller)fetchTimer=setTimeout(fetchFrame,delay);
+ }
+}
+function syncPreview(){
+ const visible=loaded&&!document.hidden&&!$('overview').hidden;
+ if(active===visible)return;
+ active=visible;
+ clearTimeout(fetchTimer);cancelAnimationFrame(animation);
+ request?.abort();request=null;
+ resetPreview('等待有效帧');
+ if(active){fetchFrame();animation=requestAnimationFrame(render)}
+}
+function showMeasurement(s){
+  const has=Number.isFinite(s.temperature_c);
+  const area=has&&Number.isInteger(s.x2)&&Number.isInteger(s.y2);
+  const marker=$('marker');
+  clearTimeout(markerTimer);
+  markerUntil=has?performance.now()+3000-s.result_age_ms:0;
+  marker.hidden=!$('empty').hidden||performance.now()>=markerUntil;
+  if(has&&s.result_age_ms<3000){
+   marker.classList.toggle('area',area);
+   marker.style.left=(area?Math.min(s.x,s.x2):s.x+.5)/32*100+'%';
+   marker.style.top=(area?Math.min(s.y,s.y2):s.y+.5)/24*100+'%';
+   marker.style.width=area?(Math.abs(s.x-s.x2)+1)/32*100+'%':'';
+   marker.style.height=area?(Math.abs(s.y-s.y2)+1)/24*100+'%':'';
+   markerTimer=setTimeout(()=>marker.hidden=true,3000-s.result_age_ms);
+  }
+  const temperature=value=>Number.isFinite(value)?value.toFixed(2)+' °C':'—';
+  txt('measurement',area?'最近区域测温':'最近测点');
+  $('temp').hidden=area;
+  $('areaTemps').hidden=!area;
+  if(area){
+   txt('maxTemp',temperature(s.max_c));
+   txt('minTemp',temperature(s.min_c));
+   txt('avgTemp',temperature(s.avg_c));
+  }else txt('temp',temperature(s.temperature_c));
+  $('rawRow').hidden=!(has&&s.profile_name&&Number.isFinite(s.raw_temperature_c));
+  if(!$('rawRow').hidden){
+   txt('rawLabel',area?({max:'原始最高温',min:'原始最低温'}[s.mode]||'原始平均温'):'原始温度');
+   txt('rawTemp',temperature(s.raw_temperature_c));
+  }
+  txt('point',has?'('+s.x+', '+s.y+')'+(area?' – ('+s.x2+', '+s.y2+')':''):'—');
+  $('pixelsRow').hidden=!area;
+  if(area)txt('pixels',s.valid_pixels+' / '+s.total_pixels);
+  txt('sample',has?'#'+s.measured_seq:'—');
+  const source=s.result_source?s.result_source+' · ':'';
+  txt('when',has?source+Math.floor(s.result_age_ms/1000)+' 秒前':'暂无请求');
+}
+async function poll(){
+ try{
+  if(!loaded)await setup();
+  const s=await api('status');
+  txt('title',s.name);txt('identity',s.device_id+' · MLX90642');txt('link','终端已连接');$('link').className='pill ok';
+  flag('sensor',s.sensor_state==='ready','运行中',s.sensor_state==='paused'?'升级暂停':s.sensor_state==='fault'?'故障':s.warmup_left?'预热 '+s.warmup_left+' s':'启动中');
+  flag('clock',s.clock_synced,'已同步','未同步');flag('wifiState',s.wifi_connected);flag('broker',s.mqtt_connected);
+  showMeasurement(s);
+  rows('summary',[['当前网络',s.wifi_ssid||'未连接'],['终端 IP',s.wifi_ip||'—'],['指令受理 / 失败',s.req_ok+' / '+s.req_bad],['重复 / 过期',s.req_dup+' / '+s.req_expired]]);
+  if(s.profile_name)rows('calStatus',[['测温方案',s.profile_name]]);
+  else $('calStatus').replaceChildren();
+  rows('details',[['MAC',s.mac_address],['启动标识',s.boot_id],['运行秒数',s.uptime_s],['采集丢帧 / 错过窗口',s.frame_drop+' / '+s.missed],['收包丢弃 / 发送失败',s.rx_drop+' / '+s.pub_drop]]);
+  txt('station',s.wifi_connected?s.wifi_ssid+' · '+s.wifi_ip:'尚未连接路由器');
+  txt('pair',s.ble_name+' · '+(s.pairing_s?'剩余 '+s.pairing_s+' 秒':'配网已锁定'));
+  txt('phase',({idle:'',queued:'已排队',connecting:'正在连接',disconnecting:'正在断开旧网络',connected:'已连接',failed:'连接失败 '+s.error})[s.phase]);
+  txt('otaStatus',s.ota==='idle'?'当前版本 '+s.firmware_version:s.ota+' · '+s.progress+'%');
+  txt('footer',s.firmware_type+' · v'+s.firmware_version+' · '+s.ap_ssid);
+ }catch(e){txt('link','状态读取失败');$('link').className='pill bad';}
+ finally{setTimeout(poll,1200)}
+}
+async function submit(e){
+ e.preventDefault();
+ const f=e.target,body={};
+ for(const el of f.elements){
+  if(!el.name)continue;
+  if(!el.value && el.name==='size')continue;
+  if(f.id==='system' && el.name==='password' && !el.value)continue;
+  body[el.name]=el.type==='checkbox'?el.checked:el.type==='number'||el.name.endsWith('_rotation')?Number(el.value):el.value;
+ }
+ if(f.id==='system'&&!validTopics(body.pub_topic,body.sub_topic))return;
+ if(f.id==='system' && $('clearPass').checked)body.password='';
+ if(f.id==='thermalForm' && body.low>=body.high)return toast('色阶上限必须大于下限',true);
+ if(f.id==='thermalForm'){
+  if(!loaded)return toast('请等待配置加载',true);
+  if(!saveDraft())return;
+  Object.assign(body,drafts,{active_profile:$('enableCal').checked?editing:0});
+ }
+ if(f.id==='upgrade' && !confirm('确认下载并安装此固件？升级期间采集会暂停。'))return;
+ const btn=f.querySelector('.primary');btn.disabled=true;
+ try{
+  const path=({connect:'wifi/connect',upgrade:'ota'})[f.id]||'config';
+  await api(path,body);
+  for(const el of f.querySelectorAll('input[type=password]'))el.value='';
+  toast(path==='config'?'已保存，正在重启':path==='ota'?'已提交升级':'已提交配网，请等待连接结果');
+  if(path==='config')setTimeout(()=>location.reload(),6000);
+ }catch(err){toast(err.message,true)}finally{btn.disabled=false}
+}
+for(const id of ['system','thermalForm','connect','upgrade'])$(id).onsubmit=submit;
+$('restart').onclick=async()=>{if(confirm('确认重启终端？'))try{await api('reboot',{});toast('正在重启')}catch(e){toast(e.message,true)}};
+$('scan').onclick=async()=>{
+ $('scan').disabled=true;$('networks').replaceChildren();
+ try{
+  let r=await api('wifi/scan?start=1');
+  for(let i=0;i<15&&r.scanning;i++){await new Promise(done=>setTimeout(done,700));r=await api('wifi/scan')}
+  if(r.scanning||!r.networks.length)toast(r.scanning?'扫描超时':'未找到网络');
+  for(const n of r.networks){
+   const row=document.createElement('div'),name=document.createElement('span'),btn=document.createElement('button');
+   name.textContent=n.ssid+' · '+n.rssi+' dBm';row.className='row';btn.type='button';btn.textContent='选择';
+   btn.onclick=()=>{const f=$('connect').elements;f.ssid.value=n.ssid;f.password.value='';f.password.focus()};
+   row.append(name,btn);$('networks').append(row);
+  }
+ }catch(e){toast(e.message,true)}finally{$('scan').disabled=false}
+};
+onhashchange=route;document.addEventListener('visibilitychange',syncPreview);
+route();poll();
+</script></body></html>
+

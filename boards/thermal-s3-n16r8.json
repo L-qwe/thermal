@@ -1,0 +1,27 @@
+{
+  "name": "Thermal ESP32-S3-N16R8 (16 MB Flash, 8 MB Octal PSRAM)",
+  "vendor": "Thermal",
+  "url": "https://www.espressif.com/en/products/modules/esp32-s3",
+  "frameworks": ["espidf"],
+  "connectivity": ["bluetooth", "wifi"],
+  "build": {
+    "core": "esp32",
+    "mcu": "esp32s3",
+    "variant": "esp32s3",
+    "f_cpu": "240000000L",
+    "f_flash": "80000000L",
+    "flash_mode": "qio",
+    "flash_size": "16MB",
+    "psram_type": "opi"
+  },
+  "debug": {
+    "openocd_target": "esp32s3.cfg"
+  },
+  "upload": {
+    "flash_size": "16MB",
+    "maximum_size": 16777216,
+    "maximum_ram_size": 327680,
+    "require_upload_port": true,
+    "speed": 460800
+  }
+}

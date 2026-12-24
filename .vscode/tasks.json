@@ -1,0 +1,35 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "热成像：编译并打包",
+            "type": "process",
+            "command": "pwsh.exe",
+            "args": [
+                "-NoProfile", "-File", "${workspaceFolder}/scripts/idf.ps1", "build"
+            ],
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build",
+            "problemMatcher": "$gcc"
+        },
+        {
+            "label": "热成像：上传到指定串口",
+            "type": "process",
+            "command": "pwsh.exe",
+            "args": [
+                "-NoProfile", "-File", "${workspaceFolder}/scripts/idf.ps1",
+                "-p", "${input:thermalPort}", "-b", "460800", "flash"
+            ],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": "$gcc",
+            "presentation": { "reveal": "always", "panel": "dedicated" }
+        }
+    ],
+    "inputs": [
+        {
+            "id": "thermalPort",
+            "type": "promptString",
+            "description": "输入热成像终端的下载串口（例如 COM7）。确认其他上传任务已结束。"
+        }
+    ]
+}
