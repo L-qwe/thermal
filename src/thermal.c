@@ -7,14 +7,52 @@
 #include <ctype.h>
 #include <time.h>
 
+// Map the physical 32x24 MLX90642 image into the camera-aligned 32x24 landscape grid.
+// Default (flip_x=false, flip_y=false) removes the horizontal mirror and rotates the
+// sensor image 90 deg CW, then resamples to 32x24 so the two horizontal shoes stacked
+// vertically in the visible-light camera keep the same orientation on a true 4:3
+// landscape heatmap. Bilinear sampling keeps all 768 raw samples represented.
+// flip_x/flip_y are optional extra mirrors on the logical grid.
+static void raw_coord(int u, int v, bool flip_x, bool flip_y, float *fx, float *fy) {
+    int uu = flip_x ? WIDTH - 1 - u : u;
+    int vv = flip_y ? HEIGHT - 1 - v : v;
+    *fx = SENSOR_W - 1 - vv * (SENSOR_W - 1) / (float)(HEIGHT - 1);
+    *fy = SENSOR_H - 1 - uu * (SENSOR_H - 1) / (float)(WIDTH - 1);
+}
+static int raw_q50(const uint16_t *raw, int x, int y) {
+    uint16_t w = raw[y * SENSOR_W + x];
+    return (w & 0x8000) ? (int)w - 65536 : w;
+}
 void convert_frame(frame_t *f, const uint16_t *raw, bool flip_x, bool flip_y) {
     memset(f->valid, 0, sizeof(f->valid));
-    for (int y = 0; y < HEIGHT; y++) {
-        for (int x = 0; x < WIDTH; x++) {
-            int i = y * WIDTH + x;
-            uint16_t w = raw[(flip_y ? 23 - y : y) * 32 + (flip_x ? 31 - x : x)];
-            f->q50[i] = (w & 0x8000) ? (int)w - 65536 : w;
-            if (w != 0xCAA6) {
+    for (int v = 0; v < HEIGHT; v++) {
+        for (int u = 0; u < WIDTH; u++) {
+            float fx, fy;
+            raw_coord(u, v, flip_x, flip_y, &fx, &fy);
+            int x0 = (int)fx, y0 = (int)fy;
+            if (x0 < 0) x0 = 0;
+            if (x0 >= SENSOR_W - 1) x0 = SENSOR_W - 2;
+            if (y0 < 0) y0 = 0;
+            if (y0 >= SENSOR_H - 1) y0 = SENSOR_H - 2;
+            float ax = fx - x0, ay = fy - y0;
+            if (ax < 0) ax = 0;
+            if (ax > 1) ax = 1;
+            if (ay < 0) ay = 0;
+            if (ay > 1) ay = 1;
+            float weights[4] = {(1 - ax) * (1 - ay), ax * (1 - ay),
+                                (1 - ax) * ay, ax * ay};
+            int xs[4] = {x0, x0 + 1, x0, x0 + 1};
+            int ys[4] = {y0, y0, y0 + 1, y0 + 1};
+            float sum = 0, wsum = 0;
+            for (int k = 0; k < 4; k++) {
+                if (raw[ys[k] * SENSOR_W + xs[k]] != 0xCAA6) {
+                    sum += raw_q50(raw, xs[k], ys[k]) * weights[k];
+                    wsum += weights[k];
+                }
+            }
+            int i = v * WIDTH + u;
+            f->q50[i] = wsum > 0.05f ? (int)(sum / wsum + (sum >= 0 ? 0.5f : -0.5f)) : 0;
+            if (wsum > 0.05f) {
                 f->valid[i / 8] |= 1u << (i % 8);
             }
         }
@@ -22,16 +60,24 @@ void convert_frame(frame_t *f, const uint16_t *raw, bool flip_x, bool flip_y) {
 }
 
 void sensor_to_thermal(frame_t *f, const uint16_t *raw, const uint16_t defects[4], bool flip_x, bool flip_y) {
-    // Datasheet Fig. 2: with the reference tab down, column 1 is on the right.
-    convert_frame(f, raw, !flip_x, flip_y);
+    convert_frame(f, raw, flip_x, flip_y);
     for (int k = 0; k < 4 && defects[k] != UINT16_MAX; k++) {
         unsigned index = defects[k] & 0x7fff;
         if (index >= PIXELS) {
             continue;
         }
-        int x = index % WIDTH, y = index / WIDTH;
-        int i = (flip_y ? 23 - y : y) * WIDTH + (flip_x ? x : 31 - x);
-        f->valid[i / 8] &= ~(1u << (i % 8));
+        int xr = (int)(index % SENSOR_W), yr = (int)(index / SENSOR_W);
+        for (int v = 0; v < HEIGHT; v++) {
+            for (int u = 0; u < WIDTH; u++) {
+                float fx, fy;
+                raw_coord(u, v, flip_x, flip_y, &fx, &fy);
+                int x0 = (int)fx, y0 = (int)fy;
+                if (xr >= x0 && xr <= x0 + 1 && yr >= y0 && yr <= y0 + 1) {
+                    int i = v * WIDTH + u;
+                    f->valid[i / 8] &= ~(1u << (i % 8));
+                }
+            }
+        }
     }
 }
 
@@ -83,6 +129,80 @@ const char *measure_mode_name(measure_mode_t mode) {
     return modes[mode];
 }
 
+static int hex_digit(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+bool decode_mask(const char *hex, uint8_t mask[MASK_BYTES]) {
+    if (!hex || strlen(hex) != MASK_HEX) {
+        return false;
+    }
+    for (int i = 0; i < MASK_BYTES; i++) {
+        int high = hex_digit(hex[2 * i]), low = hex_digit(hex[2 * i + 1]);
+        if (high < 0 || low < 0) {
+            return false;
+        }
+        mask[i] = (uint8_t)(high << 4 | low);
+    }
+    return true;
+}
+
+void encode_mask(const uint8_t mask[MASK_BYTES], char out[MASK_HEX + 1]) {
+    static const char digits[] = "0123456789abcdef";
+    for (int i = 0; i < MASK_BYTES; i++) {
+        out[2 * i] = digits[mask[i] >> 4];
+        out[2 * i + 1] = digits[mask[i] & 15];
+    }
+    out[MASK_HEX] = 0;
+}
+
+int mask_bounds(const uint8_t mask[MASK_BYTES], int *x, int *y, int *x2, int *y2) {
+    int count = 0, left = WIDTH, top = HEIGHT, right = -1, bottom = -1;
+    for (int i = 0; i < PIXELS; i++) {
+        if (!(mask[i / 8] & (1u << (i % 8)))) {
+            continue;
+        }
+        int px = i % WIDTH, py = i / WIDTH;
+        if (px < left) {
+            left = px;
+        }
+        if (px > right) {
+            right = px;
+        }
+        if (py < top) {
+            top = py;
+        }
+        if (py > bottom) {
+            bottom = py;
+        }
+        count++;
+    }
+    if (count) {
+        if (x) {
+            *x = left;
+        }
+        if (y) {
+            *y = top;
+        }
+        if (x2) {
+            *x2 = right;
+        }
+        if (y2) {
+            *y2 = bottom;
+        }
+    }
+    return count;
+}
+
 static const char *set_mode(request_t *r, bool area, const char *mode) {
     r->mode = area ? MEASURE_ALL : MEASURE_POINT;
     if (!mode) {
@@ -95,6 +215,14 @@ static const char *set_mode(request_t *r, bool area, const char *mode) {
         }
     }
     return "UNSUPPORTED_MODE";
+}
+
+static const char *parse_mask(request_t *r, const char *hex, const char *mode) {
+    if (!decode_mask(hex, r->mask) || !mask_bounds(r->mask, &r->x, &r->y, &r->x2, &r->y2)) {
+        return "BAD_REQUEST";
+    }
+    r->has_mask = true;
+    return set_mode(r, true, mode);
 }
 
 void format_centi(char dest[16], int centi) {
@@ -303,7 +431,7 @@ static const char *parse(request_t *r, const packet_t *p, const char *device) {
             goto done;
         }
         strcpy(r->id, id);
-    } else if (!FIELD("x") && !FIELD("y") && !FIELD("type")) {
+    } else if (!FIELD("x") && !FIELD("y") && !FIELD("type") && !FIELD("mask")) {
         err = "IGNORE";
         goto done;
     }
@@ -334,7 +462,7 @@ static const char *parse(request_t *r, const packet_t *p, const char *device) {
     r->ttl = ttl;
     if (r->command == CMD_OTA) {
         if (target && r->id[0] && !FIELD("x") && !FIELD("y") && !FIELD("x2") && !FIELD("y2") && !FIELD("mode") &&
-            !FIELD("coord_space") && !FIELD("capture_ts_ms") && !parse_ota(o, &r->ota)) {
+            !FIELD("mask") && !FIELD("coord_space") && !FIELD("capture_ts_ms") && !parse_ota(o, &r->ota)) {
             err = NULL;
         }
         goto done;
@@ -346,19 +474,29 @@ static const char *parse(request_t *r, const packet_t *p, const char *device) {
         err = "UNSUPPORTED_COORD";
         goto done;
     }
-    if (!integer(FIELD("x"), &x) || !integer(FIELD("y"), &y) ||
-        (FIELD("capture_ts_ms") &&
-         (!integer(FIELD("capture_ts_ms"), &r->capture) || r->capture <= 0 ||
-          (r->sent && r->capture > r->sent + 100)))) {
+    if (FIELD("capture_ts_ms") &&
+        (!integer(FIELD("capture_ts_ms"), &r->capture) || r->capture <= 0 ||
+         (r->sent && r->capture > r->sent + 100))) {
+        goto done;
+    }
+    const char *mode = cJSON_GetStringValue(FIELD("mode"));
+    if (FIELD("mode") && !mode) {
+        goto done;
+    }
+    // A mask request names the exact region (e.g. shoe upper) as 32x24 bits; x/y/x2/y2 are derived from it.
+    if (FIELD("mask")) {
+        if (FIELD("x") || FIELD("y") || FIELD("x2") || FIELD("y2")) {
+            goto done;
+        }
+        err = parse_mask(r, cJSON_GetStringValue(FIELD("mask")), mode);
+        goto done;
+    }
+    if (!integer(FIELD("x"), &x) || !integer(FIELD("y"), &y)) {
         goto done;
     }
     bool area = FIELD("x2") || FIELD("y2");
     int64_t x2 = x, y2 = y;
     if (area && (!integer(FIELD("x2"), &x2) || !integer(FIELD("y2"), &y2))) {
-        goto done;
-    }
-    const char *mode = cJSON_GetStringValue(FIELD("mode"));
-    if (FIELD("mode") && !mode) {
         goto done;
     }
     err = set_mode(r, area, mode);
@@ -397,8 +535,11 @@ static const char *measure_frame(const frame_t *f, const request_t *r, int64_t n
         bottom = r->y + d >= HEIGHT ? HEIGHT - 1 : r->y + d;
     }
     *out = (result_t){.seq = f->seq, .mode = r->mode, .x = r->x, .y = r->y, .x2 = r->x2, .y2 = r->y2,
-                      .utc = f->utc, .age = now - f->mono, .measured = now,
-                      .total_pixels = (right - left + 1) * (bottom - top + 1)};
+                      .utc = f->utc, .age = now - f->mono, .measured = now};
+    if (r->has_mask) {
+        out->has_mask = true;
+        memcpy(out->mask, r->mask, MASK_BYTES);
+    }
     // At most 768 signed Q50 values. Sum in hundredths and round only once.
     int32_t sum = 0;
     int16_t samples[PIXELS];
@@ -406,6 +547,11 @@ static const char *measure_frame(const frame_t *f, const request_t *r, int64_t n
     for (int y = top; y <= bottom; y++) {
         for (int x = left; x <= right; x++) {
             int i = y * WIDTH + x;
+            if (r->has_mask && !(r->mask[i / 8] & (1u << (i % 8)))) {
+                continue;
+            }
+            // Count selected pixels before rejecting invalid readings.
+            out->total_pixels++;
             if (!(f->valid[i / 8] & (1u << (i % 8)))) {
                 continue;
             }
@@ -454,15 +600,15 @@ static const char *measure_frame(const frame_t *f, const request_t *r, int64_t n
     return valid ? NULL : "INVALID_COMPENSATION";
 }
 
-// HTTP accepts only plain coordinate integers and a mode. Reject ambiguous duplicate keys.
+// HTTP accepts plain coordinate integers, a mode or a 32x24 hex mask. Reject ambiguous duplicate keys.
 static const char *parse_query(const char *query, request_t *r) {
-    char buf[128];
+    char buf[512];
     if (strlen(query) >= sizeof buf) {
         return "BAD_REQUEST";
     }
     strcpy(buf, query);
-    const char *keys[] = {"x", "y", "x2", "y2", "mode"};
-    const char *values[5] = {0};
+    const char *keys[] = {"x", "y", "x2", "y2", "mode", "mask"};
+    const char *values[6] = {0};
     char *next;
     for (char *key = buf; key; key = next) {
         next = strchr(key, '&');
@@ -475,13 +621,19 @@ static const char *parse_query(const char *query, request_t *r) {
         }
         *value++ = 0;
         int i = 0;
-        while (i < 5 && strcmp(key, keys[i])) {
+        while (i < 6 && strcmp(key, keys[i])) {
             i++;
         }
-        if (i == 5 || values[i]) {
+        if (i == 6 || values[i]) {
             return "BAD_REQUEST";
         }
         values[i] = value;
+    }
+    if (values[5]) {
+        if (values[0] || values[1] || values[2] || values[3]) {
+            return "BAD_REQUEST";
+        }
+        return parse_mask(r, values[5], values[4]);
     }
     bool area = values[2] || values[3];
     int xy[4];
@@ -540,7 +692,11 @@ int http_measure(const char *query, const frame_t *frame, sensor_state_t state, 
     } else if (req.mode == MEASURE_ALL) {
         format_centi(low, result.min_centi);
         format_centi(high, result.max_centi);
-        snprintf(out, RESPONSE, "{\"avg\":%s,\"min\":%s,\"max\":%s}", temp, low, high);
+        snprintf(out, RESPONSE,
+                 "{\"avg\":%s,\"min\":%s,\"max\":%s,\"max_x\":%d,\"max_y\":%d,\"min_x\":%d,\"min_y\":%d,"
+                 "\"valid_pixels\":%d,\"total_pixels\":%d}",
+                 temp, low, high, result.max_index % WIDTH, result.max_index / WIDTH,
+                 result.min_index % WIDTH, result.min_index / WIDTH, result.valid_pixels, result.total_pixels);
     } else if (req.mode == MEASURE_AVG) {
         snprintf(out, RESPONSE, "{\"temp\":%s}", temp);
     } else {
@@ -607,13 +763,23 @@ static int compact_reply(record_t *e, const char *err, const result_t *result) {
     }
     char temp[16];
     format_centi(temp, result->centi);
+    int mx = result->max_index % WIDTH, my = result->max_index / WIDTH;
+    int nx = result->min_index % WIDTH, ny = result->min_index / WIDTH;
+    if (e->req.mode == MEASURE_MAX) {
+        return snprintf(e->reply, RESPONSE, "{\"temp\":%s,\"max_x\":%d,\"max_y\":%d}", temp, mx, my);
+    }
+    if (e->req.mode == MEASURE_MIN) {
+        return snprintf(e->reply, RESPONSE, "{\"temp\":%s,\"min_x\":%d,\"min_y\":%d}", temp, nx, ny);
+    }
     if (e->req.mode != MEASURE_ALL) {
         return snprintf(e->reply, RESPONSE, "{\"temp\":%s}", temp);
     }
     char low[16], high[16];
     format_centi(low, result->min_centi);
     format_centi(high, result->max_centi);
-    return snprintf(e->reply, RESPONSE, "{\"avg\":%s,\"min\":%s,\"max\":%s}", temp, low, high);
+    return snprintf(e->reply, RESPONSE,
+                    "{\"avg\":%s,\"min\":%s,\"max\":%s,\"max_x\":%d,\"max_y\":%d,\"min_x\":%d,\"min_y\":%d}",
+                    temp, low, high, mx, my, nx, ny);
 }
 
 static int detailed_reply(service_t *s, record_t *e, const char *err, const result_t *result) {
@@ -630,11 +796,12 @@ static int detailed_reply(service_t *s, record_t *e, const char *err, const resu
     } else if (r->command == CMD_OTA) {
         len = snprintf(e->reply, RESPONSE, "%s,\"status\":\"accepted\"}", prefix);
     } else {
-        char temp[16], delta[24] = "null", area[96] = "", stats[160] = "";
+        char temp[16], delta[24] = "null", area[128] = "", stats[192] = "";
         format_centi(temp, result->centi);
         if (r->mode != MEASURE_POINT) {
-            snprintf(area, sizeof area, ",\"x2\":%d,\"y2\":%d,\"valid_pixels\":%d,\"total_pixels\":%d",
-                     r->x2, r->y2, result->valid_pixels, result->total_pixels);
+            snprintf(area, sizeof area, ",\"x2\":%d,\"y2\":%d,\"valid_pixels\":%d,\"total_pixels\":%d%s",
+                     r->x2, r->y2, result->valid_pixels, result->total_pixels,
+                     r->has_mask ? ",\"region\":\"mask\"" : "");
         }
         if (r->mode == MEASURE_ALL) {
             char low[16], high[16];
@@ -644,6 +811,12 @@ static int detailed_reply(service_t *s, record_t *e, const char *err, const resu
                      ",\"avg_c\":%s,\"min_c\":%s,\"max_c\":%s,\"min_x\":%d,\"min_y\":%d,\"max_x\":%d,\"max_y\":%d",
                      temp, low, high, result->min_index % WIDTH, result->min_index / WIDTH,
                      result->max_index % WIDTH, result->max_index / WIDTH);
+        } else if (r->mode == MEASURE_MAX) {
+            snprintf(stats, sizeof stats, ",\"max_x\":%d,\"max_y\":%d",
+                     result->max_index % WIDTH, result->max_index / WIDTH);
+        } else if (r->mode == MEASURE_MIN) {
+            snprintf(stats, sizeof stats, ",\"min_x\":%d,\"min_y\":%d",
+                     result->min_index % WIDTH, result->min_index / WIDTH);
         }
         char timestamp[24] = "null";
         if (result->utc) {
@@ -663,6 +836,44 @@ static int detailed_reply(service_t *s, record_t *e, const char *err, const resu
     return len;
 }
 
+static bool same_region(const result_t *a, const result_t *b) {
+    if (a->has_mask != b->has_mask) {
+        return false;
+    }
+    if (a->has_mask) {
+        return !memcmp(a->mask, b->mask, MASK_BYTES);
+    }
+    return a->x == b->x && a->y == b->y && a->x2 == b->x2 && a->y2 == b->y2;
+}
+
+void cache_region(region_cache_t *cache, const result_t *r) {
+    if (!r->seq || r->mode == MEASURE_POINT) {
+        return;
+    }
+    int keep = 0, slot = -1, oldest = 0;
+    for (int i = 0; i < cache->count; i++) {
+        const result_t *entry = &cache->items[i];
+        if (!region_visible(entry, r->measured)) {
+            continue;
+        }
+        if (same_region(entry, r)) {
+            slot = keep;
+        }
+        if (keep != i) {
+            cache->items[keep] = *entry;
+        }
+        if (cache->items[keep].measured < cache->items[oldest].measured) {
+            oldest = keep;
+        }
+        keep++;
+    }
+    if (slot < 0) {
+        slot = keep < MAX_REGIONS ? keep++ : oldest;
+    }
+    cache->items[slot] = *r;
+    cache->count = keep;
+}
+
 static void answer(service_t *s, record_t *e, const char *err, const result_t *result, emit_fn emit) {
     if (err) {
         s->bad++;
@@ -673,6 +884,10 @@ static void answer(service_t *s, record_t *e, const char *err, const result_t *r
         s->ok++;
         if (result) {
             s->last = *result;
+            // A single tick can complete several pending measurements.
+            if (s->regions) {
+                cache_region(s->regions, result);
+            }
         }
     }
     int len = e->req.id[0] ? detailed_reply(s, e, err, result) : compact_reply(e, err, result);
@@ -761,7 +976,8 @@ void service_message(service_t *s, const history_t *h, const packet_t *p, int64_
             (r->command == CMD_OTA && (prev->ota.size != r->ota.size || strcmp(prev->ota.url, r->ota.url) ||
                                        strcmp(prev->ota.md5, r->ota.md5))) ||
             prev->mode != r->mode || prev->x != r->x || prev->y != r->y || prev->x2 != r->x2 ||
-            prev->y2 != r->y2 || prev->sent != r->sent || prev->ttl != r->ttl || prev->capture != r->capture) {
+            prev->y2 != r->y2 || prev->sent != r->sent || prev->ttl != r->ttl || prev->capture != r->capture ||
+            prev->has_mask != r->has_mask || (r->has_mask && memcmp(prev->mask, r->mask, MASK_BYTES))) {
             answer(s, &tmp, "REQUEST_ID_CONFLICT", NULL, emit);
         } else if (now >= e->deadline) {
             answer(s, &tmp, "EXPIRED", NULL, emit);

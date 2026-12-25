@@ -7,7 +7,9 @@
 <style>
 :root{color-scheme:dark;--bg:#0d141b;--panel:#151f29;--line:#2b3b49;--text:#e9f1f6;--muted:#9cabb9;--accent:#51e0b7;--red:#ff8585}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
-main{max-width:1120px;padding:26px;margin:auto}header,.row,.spread,nav,.tools,.legend{display:flex;align-items:center;gap:12px}
+main{max-width:1120px;padding:26px;margin:auto}
+main:has(#overview:not([hidden])){max-width:clamp(1120px,132svh,1920px)}
+header,.row,.spread,nav,.tools,.legend{display:flex;align-items:center;gap:12px}
 header,.row,.spread,.legend{justify-content:space-between}.brand{display:flex;align-items:center;gap:14px}
 svg{color:var(--accent);width:46px;height:46px}h1,h2,p{margin:0}h1{font-size:22px}h2{font-size:17px;margin-bottom:16px}.spread h2{margin:0}
 small,p,label,span,footer{color:var(--muted);overflow-wrap:anywhere}small{font-size:13px}p{margin-bottom:14px;font-size:14px}
@@ -17,10 +19,10 @@ a,button{cursor:pointer;white-space:nowrap;text-decoration:none;background:#2333
 a{background:transparent;border:0;color:var(--muted)}a.active{background:#203c37;color:var(--accent)}.primary{background:var(--accent);color:#10251f;font-weight:650;border-color:var(--accent)}
 input,select{width:100%;margin-top:6px;color:var(--text);min-width:0}input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);vertical-align:middle;margin:0 8px 2px 0}
 input:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--accent)}
-.panel,.stats{padding:21px;background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:18px;min-width:0}
+.panel,.stats{--pad:21px;padding:var(--pad);background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:18px;min-width:0}
 .stats,.grid,.layout{display:grid;gap:18px}.stats{grid-template-columns:repeat(4,1fr)}
 .stats div{padding-left:14px;border-left:2px solid #344654;font-size:18px}.stats small{display:block;margin-bottom:3px}
-.ok{color:var(--accent)}.bad{color:var(--red)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1.25fr 1fr}
+.ok{color:var(--accent)}.bad{color:var(--red)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start}
 .full{grid-column:1/-1}.tools{flex-wrap:wrap;margin-top:20px}.row{padding:8px 0;border-bottom:1px solid #24323e}
 .row:last-child{border:0}.row b{max-width:68%;overflow-wrap:anywhere;font-weight:500;text-align:right}
 #temp{font-size:44px;color:var(--accent);font-variant-numeric:tabular-nums;line-height:1.4}
@@ -28,12 +30,11 @@ input:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--accent)
 #areaTemps strong{display:block;font-size:clamp(14px,5.6cqi,24px);font-variant-numeric:tabular-nums}
 #maxTemp{color:var(--red)}#minTemp{color:#81caff}#avgTemp{color:var(--accent)}
 .pill{border:1px solid var(--line);border-radius:18px;padding:5px 11px;font-size:13px}
-figure{position:relative;margin:16px 0 10px;aspect-ratio:4/3;background:#0b131a;border-radius:9px;overflow:hidden}
-.layer{position:absolute;left:50%;top:50%;width:100%;height:100%;transform:translate(-50%,-50%) rotate(var(--angle,0deg))}
-figure.portrait{aspect-ratio:3/4;max-width:max(280px,calc(75svh - 180px));margin-inline:auto}
-.portrait .layer{width:calc(400% / 3);height:75%}
-canvas{width:100%;height:100%;image-rendering:pixelated;display:block}#empty,#marker{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);white-space:nowrap}
-#empty{background:#09131ad9;padding:6px 16px;border-radius:8px;color:white}#marker{font:32px/1 monospace;text-shadow:0 1px 3px black;color:white}
+figure{position:relative;margin:16px calc(-1 * var(--pad)) 10px;aspect-ratio:4/3;background:#0b131a;overflow:hidden}
+/* Camera-aligned 32x24 grid fills the 4:3 landscape figure with square thermal pixels. */
+.layer{position:absolute;inset:0}
+canvas{width:100%;height:100%;image-rendering:pixelated;display:block}#overlay{position:absolute;inset:0;pointer-events:none}#empty,#marker{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);white-space:nowrap}
+#empty{inset:8px auto auto 8px;transform:none;background:#09131ad9;padding:4px 10px;border-radius:6px;color:white;font-size:12px}#marker{font:32px/1 monospace;text-shadow:0 1px 3px black;color:white}
 #marker.area{border:2px solid white;box-shadow:inset 0 0 0 1px #0009,0 0 0 1px #0009;transform:none;font-size:0}
 .legend i{height:8px;border-radius:8px;flex:1;background:linear-gradient(90deg,#060c4a,#1053d4,#00d6ee,#ffe43c,#ff7712,#d90815)}
 .legend{font-size:13px}.tools small{flex:1;min-width:140px}code,pre{font:13px/1.8 Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -49,7 +50,7 @@ pre{padding:14px;background:#0b131a;border-radius:9px}#toast{position:fixed;bott
 #fitResult{display:block;margin-top:8px}#profileName{min-width:0}
 #thermalForm>.tools{position:sticky;bottom:0;background:var(--bg);padding:12px 0;margin-top:-12px;border-top:1px solid var(--line)}
 [hidden]{display:none!important}
-@media(max-width:760px){main{padding:15px}.layout{display:block}.stats{grid-template-columns:1fr 1fr;gap:14px}.panel,.stats{padding:16px}nav{gap:0;justify-content:space-between}a{padding:9px 6px;font-size:clamp(12px,3.5vw,15px)}h1{font-size:18px}header .pill{display:none}header .pill.bad{display:block;white-space:nowrap}svg{width:38px}.grid{gap:13px}.grid .wide{grid-column:1/-1}.stats div{font-size:16px}.row{font-size:14px}.tools{gap:8px}.brand{gap:10px}#temp{font-size:36px}}
+@media(max-width:760px){main{padding:15px}.layout{display:block}.stats{grid-template-columns:1fr 1fr;gap:14px}.panel,.stats{--pad:16px}nav{gap:0;justify-content:space-between}a{padding:9px 6px;font-size:clamp(12px,3.5vw,15px)}h1{font-size:18px}header .pill{display:none}header .pill.bad{display:block;white-space:nowrap}svg{width:38px}.grid{gap:13px}.grid .wide{grid-column:1/-1}.stats div{font-size:16px}.row{font-size:14px}.tools{gap:8px}.brand{gap:10px}#temp{font-size:36px}}
 </style></head>
 <body><main>
 <header><div class="brand"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M16 5H9Q5 5 5 9V16M32 5H39Q43 5 43 9V16M5 32V39Q5 43 9 43H16M43 32V39Q43 43 39 43H32"/><circle cx="24" cy="24" r="11"/><circle cx="24" cy="24" r="4" fill="currentColor"/></svg>
@@ -59,7 +60,7 @@ pre{padding:14px;background:#0b131a;border-radius:9px}#toast{position:fixed;bott
 <div class="stats"><div><small>探头</small><b id="sensor">—</b></div><div><small>Wi-Fi</small><b id="wifiState">—</b></div><div><small>MQTT</small><b id="broker">—</b></div><div><small>时钟</small><b id="clock">—</b></div></div>
 <div class="layout"><article class="panel">
 <div class="spread"><h2>实时热图</h2><a class="active" href="/api/measure">交互测温 ↗</a></div>
-<figure id="preview"><div class="layer"><canvas id="map" width="32" height="24"></canvas><span id="marker" hidden>+</span></div><span id="empty">等待有效帧</span></figure>
+<figure id="preview"><div class="layer"><canvas id="map" width="32" height="24"></canvas><canvas id="overlay" width="32" height="24" hidden></canvas><span id="marker" hidden>+</span></div><span id="empty">等待有效帧</span></figure>
 <div class="legend"><span id="cold">20 °C</span><i></i><span id="hot">80 °C</span></div>
 <small id="frameNo" title="最新收到的采样帧号和设备发送时的帧龄">32 × 24</small>
 <div class="spread preview"><label title="缓冲约 0.3 秒，仅平滑画面，不改变测温值"><input type="checkbox" id="smooth" checked>平滑插帧</label><small id="rates">接收 — · 显示 — FPS</small></div>
@@ -73,7 +74,11 @@ pre{padding:14px;background:#0b131a;border-radius:9px}#toast{position:fixed;bott
 </div>
 <div class="row" id="rawRow" hidden><span id="rawLabel">原始温度</span><b id="rawTemp"></b></div>
 <div class="row"><span>热像素坐标</span><b id="point">—</b></div>
+<div class="row" id="regionRow" hidden><span>区域</span><b id="regionInfo"></b></div>
+<div class="row" id="maxPointRow" hidden><span>最高温坐标</span><b id="maxPoint">—</b></div>
+<div class="row" id="minPointRow" hidden><span>最低温坐标</span><b id="minPoint">—</b></div>
 <div class="row" id="pixelsRow" hidden><span>有效像素 / 总数</span><b id="pixels"></b></div>
+<div class="row" id="regionListRow" hidden><span>各鞋面区域</span><b id="regionList"></b></div>
 <div class="row"><span>采样帧号</span><b id="sample">—</b></div></article>
 <article class="panel"><h2>运行状态</h2><div id="calStatus"></div><div id="summary"></div></article></div></div>
 <details class="panel"><summary>设备信息与诊断</summary><div id="details"></div></details>
@@ -107,7 +112,7 @@ pre{padding:14px;background:#0b131a;border-radius:9px}#toast{position:fixed;bott
 <label>标定编号<input name="calibration" maxlength="48"></label>
 <label>Web 热成像旋转角度<select name="web_rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
 <label>显示屏旋转角度<select name="lcd_rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
-<small class="full">顺时针旋转 · 坐标不变</small>
+<small class="full">网页和 LCD 固定横屏。旋转角度仅保存供旧版使用。镜像设置会改变热图和测温坐标。</small>
 <label><input type="checkbox" name="flip_x">左右镜像</label><label><input type="checkbox" name="flip_y">上下镜像</label>
 <label class="full"><input type="checkbox" name="pattern">LCD 显示测试图</label></div></article>
 <div class="tools"><button class="primary">保存并重启</button><small id="saveNote"></small></div></form></section>
@@ -288,8 +293,6 @@ $('fitRun').onclick=()=>{
 async function setup(){
  config=await api('config');
  initProfiles();
- $('preview').classList.toggle('portrait',config.web_rotation%180===90);
- $('preview').style.setProperty('--angle',(config.web_rotation||0)+'deg');
  for(const f of [$('system'),$('thermalForm')])for(const e of f.elements)if(Object.hasOwn(config,e.name)){
   if(e.type==='checkbox')e.checked=config[e.name];else e.value=config[e.name];
  }
@@ -298,9 +301,47 @@ async function setup(){
 }
 function flag(id,ok,yes='已连接',no='未连接'){txt(id,ok?yes:no);$(id).className=ok?'ok':'bad'}
 const stops=[[6,12,74],[16,83,212],[0,214,238],[255,228,60],[255,119,18],[217,8,21]];
-const ctx=$('map').getContext('2d'),image=ctx.createImageData(32,24);
+const ctx=$('map').getContext('2d'),image=ctx.createImageData(ctx.canvas.width,ctx.canvas.height);
+const octx=$('overlay').getContext('2d');
+let regionShown=false;
+function clearRegion(){
+ if(!regionShown)return;
+ octx.clearRect(0,0,32,24);regionShown=false;$('overlay').hidden=true;
+}
+const hasMask=r=>typeof r.mask==='string'&&r.mask.length===192;
+const regionColors=['rgba(81,224,183,.42)','rgba(129,202,255,.42)','rgba(255,228,60,.38)','rgba(255,133,133,.38)'];
+function drawRegions(list){
+ if(!list.length){clearRegion();return}
+ octx.clearRect(0,0,32,24);
+ list.forEach((r,i)=>{
+  const color=regionColors[i%regionColors.length];
+  if(!hasMask(r)){
+   octx.strokeStyle=color;octx.lineWidth=.5;
+   octx.strokeRect(Math.min(r.x,r.x2)+.25,Math.min(r.y,r.y2)+.25,
+                   Math.abs(r.x-r.x2)+.5,Math.abs(r.y-r.y2)+.5);
+   return;
+  }
+  octx.fillStyle=color;
+  for(let b=0;b<96;b++){
+   const v=parseInt(r.mask.slice(b*2,b*2+2),16);
+   if(!v)continue;
+   for(let k=0;k<8;k++)if(v&(1<<k)){
+    const idx=b*8+k;
+    octx.fillRect(idx%32,idx>>5,1,1);
+   }
+  }
+ });
+ // Draw the hotspots last so overlapping regions cannot obscure them.
+ for(const {max_x:mx,max_y:my} of list){
+  if(!Number.isInteger(mx)||!Number.isInteger(my))continue;
+  octx.fillStyle='#ff3b30';octx.fillRect(mx,my,1,1);
+  octx.strokeStyle='#fff';octx.lineWidth=.25;
+  octx.strokeRect(mx+.125,my+.125,.75,.75);
+ }
+ regionShown=true;$('overlay').hidden=false;
+}
 // Allow one sample interval, sensor readout and roughly 100 ms of delivery jitter.
-const sampleMs=125,paintMs=1000/30,bufferMs=300,staleMs=500;
+const sampleMs=125,paintMs=1000/30,bufferMs=300,staleMs=1500;
 const frames=[];
 let active=false,request,fetchTimer,animation,markerTimer,markerUntil=0;
 let offset,expires,nextPaint,lastPaint,statsStart,received,drawn;
@@ -322,6 +363,7 @@ function resetPreview(message){
  if(active&&last&&lastPaint!==last.ms)draw(last.data,last.data,0);
  frames.length=0;lastPaint=-1;nextPaint=0;received=drawn=0;statsStart=performance.now();
  $('marker').hidden=true;$('empty').hidden=false;txt('empty',message);
+ clearRegion();
  txt('frameNo','32 × 24');txt('rates','接收 — · 显示 — FPS');
 }
 function render(now){
@@ -340,7 +382,8 @@ function render(now){
   const a=frames[0],b=frames[1]||a;
   draw(a.data,b.data,a===b?0:(time-a.ms)/(b.ms-a.ms));
   lastPaint=time;
-  $('empty').hidden=true;$('marker').hidden=now>=markerUntil;
+  $('empty').hidden=true;
+  $('marker').hidden=regionShown||now>=markerUntil;
  }
  const elapsed=now-statsStart;
  if(elapsed>=2000){
@@ -351,7 +394,7 @@ function render(now){
 async function fetchFrame(){
  const controller=new AbortController();
  request=controller;
- const timeout=setTimeout(()=>controller.abort(),1200);
+ const timeout=setTimeout(()=>controller.abort(),1800);
  let delay=300;
  try{
   const last=frames[frames.length-1],start=performance.now();
@@ -364,7 +407,8 @@ async function fetchFrame(){
   const seq=Number(res.headers.get('X-Frame-Seq')),ms=Number(res.headers.get('X-Frame-Ms'));
   const state=res.headers.get('X-Sensor-State');
   if(state!=='ready'||!seq||age>=staleMs){
-   resetPreview(state==='paused'?'升级中 · 采集暂停':state==='fault'?'画面冻结 · 等待探头恢复':age>=staleMs?'画面冻结 · 等待新帧':'等待有效帧');
+   const msg=state==='paused'?'升级中 · 采集暂停':state==='fault'?'画面冻结 · 等待探头恢复':age>=staleMs?'画面冻结 · 等待新帧':'等待有效帧';
+   resetPreview(msg);
    return;
   }
   // Aim just after the next 8 Hz sample finishes its I²C read, with one request in flight.
@@ -374,6 +418,7 @@ async function fetchFrame(){
    return;
   }
   if(data.byteLength!==1632)throw Error('frame size');
+  // Discard the old timeline on reboot or after a gap, keeping the last sample on canvas.
   if(last&&(ms<=last.ms||ms-last.ms>=staleMs))resetPreview('等待有效帧');
   // Minimum observed transport delay gives a stable clock mapping despite Wi-Fi jitter.
   const estimate=now-age-ms;
@@ -384,8 +429,9 @@ async function fetchFrame(){
   if(frames.length>4)frames.shift();
   txt('frameNo','最新 #'+seq+' · '+age+' ms');
  }catch(e){
+  if(request!==controller)return;
   if(frames.length)delay=sampleMs;
-  else if(request===controller)resetPreview('连接中断 · 正在重试');
+  resetPreview('连接中断 · 正在重试');
  }finally{
   clearTimeout(timeout);
   if(request===controller)fetchTimer=setTimeout(fetchFrame,delay);
@@ -400,21 +446,28 @@ function syncPreview(){
  resetPreview('等待有效帧');
  if(active){fetchFrame();animation=requestAnimationFrame(render)}
 }
-function showMeasurement(s){
+function showMeasurement(s,receivedAt=performance.now()){
+  const elapsed=performance.now()-receivedAt;
   const has=Number.isFinite(s.temperature_c);
   const area=has&&Number.isInteger(s.x2)&&Number.isInteger(s.y2);
+  const remaining=has?3000-s.result_age_ms-elapsed:0;
+  const regions=(Array.isArray(s.regions)?s.regions:[]).filter(r=>r&&r.age_ms+elapsed<4000);
+  const mask=area&&hasMask(s);
   const marker=$('marker');
   clearTimeout(markerTimer);
-  markerUntil=has?performance.now()+3000-s.result_age_ms:0;
-  marker.hidden=!$('empty').hidden||performance.now()>=markerUntil;
-  if(has&&s.result_age_ms<3000){
+  markerUntil=remaining>0&&!mask?receivedAt+3000-s.result_age_ms:0;
+  drawRegions(regions.length?regions:mask&&remaining>0?[s]:[]);
+  if(markerUntil){
    marker.classList.toggle('area',area);
    marker.style.left=(area?Math.min(s.x,s.x2):s.x+.5)/32*100+'%';
    marker.style.top=(area?Math.min(s.y,s.y2):s.y+.5)/24*100+'%';
    marker.style.width=area?(Math.abs(s.x-s.x2)+1)/32*100+'%':'';
    marker.style.height=area?(Math.abs(s.y-s.y2)+1)/24*100+'%':'';
-   markerTimer=setTimeout(()=>marker.hidden=true,3000-s.result_age_ms);
   }
+  marker.hidden=regionShown||!$('empty').hidden||!markerUntil;
+  // Expire each region independently, even if status polling stops.
+  const next=Math.min(remaining>0?remaining:Infinity,...regions.map(r=>4000-r.age_ms-elapsed));
+  if(Number.isFinite(next))markerTimer=setTimeout(()=>showMeasurement(s,receivedAt),Math.ceil(next));
   const temperature=value=>Number.isFinite(value)?value.toFixed(2)+' °C':'—';
   txt('measurement',area?'最近区域测温':'最近测点');
   $('temp').hidden=area;
@@ -430,11 +483,26 @@ function showMeasurement(s){
    txt('rawTemp',temperature(s.raw_temperature_c));
   }
   txt('point',has?'('+s.x+', '+s.y+')'+(area?' – ('+s.x2+', '+s.y2+')':''):'—');
+  const hasMax=area&&Number.isInteger(s.max_x)&&Number.isInteger(s.max_y);
+  const hasMin=area&&Number.isInteger(s.min_x)&&Number.isInteger(s.min_y);
+  $('regionRow').hidden=!area;
+  if(area)txt('regionInfo',mask?'鞋面掩膜 · '+s.total_pixels+' 像素':'矩形 '+(Math.abs(s.x-s.x2)+1)+' × '+(Math.abs(s.y-s.y2)+1));
+  $('maxPointRow').hidden=!hasMax;
+  if(hasMax)txt('maxPoint','('+s.max_x+', '+s.max_y+')');
+  $('minPointRow').hidden=!hasMin;
+  if(hasMin)txt('minPoint','('+s.min_x+', '+s.min_y+')');
   $('pixelsRow').hidden=!area;
   if(area)txt('pixels',s.valid_pixels+' / '+s.total_pixels);
+  $('regionListRow').hidden=!regions.length;
+  if(regions.length){
+   txt('regionList',regions.map((r,i)=>{
+    const point=Number.isInteger(r.max_x)&&Number.isInteger(r.max_y)?' ('+r.max_x+','+r.max_y+')':'';
+    return '区域 '+(i+1)+' 高'+temperature(r.max_c)+point+' / 均'+temperature(r.avg_c);
+   }).join('；'));
+  }
   txt('sample',has?'#'+s.measured_seq:'—');
   const source=s.result_source?s.result_source+' · ':'';
-  txt('when',has?source+Math.floor(s.result_age_ms/1000)+' 秒前':'暂无请求');
+  txt('when',has?source+Math.floor((s.result_age_ms+elapsed)/1000)+' 秒前':'暂无请求');
 }
 async function poll(){
  try{

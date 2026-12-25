@@ -4,7 +4,15 @@
 #include <stddef.h>
 #include "cJSON.h"
 
+// Logical frame is camera-aligned AND landscape 32x24 (4:3): raw MLX90642 32x24 is
+// unmirrored, rotated 90 deg CW and resampled to 32x24, so two horizontal shoes stacked
+// vertically in the visible-light camera appear the same way in a true landscape heatmap.
+// All API coordinates and masks use this grid: X 0..31, Y 0..23, origin top-left.
+enum { SENSOR_W = 32, SENSOR_H = 24 };
 enum { WIDTH = 32, HEIGHT = 24, PIXELS = 768, HISTORY = 16, MAX_BODY = 512, RESPONSE = 640, MAX_PENDING = 8 };
+// Optional 32x24 region mask (row-major, bit i = y*32+x, LSB first per byte), sent as 192 hex chars.
+enum { MASK_BYTES = PIXELS / 8, MASK_HEX = MASK_BYTES * 2 };
+enum { MAX_REGIONS = 4, REGION_MS = 4000 };
 enum { TOPIC_SIZE = 129 };
 #define DEFAULT_TOPIC "self_device/thermal/{MAC}"
 typedef enum { WARMING, READY, FAULT, PAUSED } sensor_state_t;
@@ -45,6 +53,8 @@ typedef struct {
     measure_mode_t mode;
     int x, y, x2, y2, ttl;
     int64_t sent, capture;
+    bool has_mask;
+    uint8_t mask[MASK_BYTES];
 } request_t;
 typedef struct {
     uint32_t seq;
@@ -54,7 +64,19 @@ typedef struct {
     bool avg_valid, min_valid, max_valid;
     int valid_pixels, total_pixels;
     int64_t utc, age, measured;
+    bool has_mask;
+    uint8_t mask[MASK_BYTES];
 } result_t;
+typedef struct {
+    result_t items[MAX_REGIONS];
+    int count;
+} region_cache_t;
+
+static inline bool region_visible(const result_t *r, int64_t now) {
+    return r->seq && r->mode != MEASURE_POINT && now - r->measured < REGION_MS;
+}
+// The caller holds the status mutex when sharing a cache across tasks.
+void cache_region(region_cache_t *cache, const result_t *r);
 typedef struct {
     int length, total;
     int64_t start;
@@ -73,6 +95,7 @@ typedef struct {
     int pending;
     uint32_t ok, bad, duplicate, expired;
     result_t last;
+    region_cache_t *regions;
     const char *device, *boot;
     const char *(*start_ota)(const ota_spec_t *spec, const char *request_id);
 } service_t;
@@ -85,6 +108,9 @@ fragment_t fragment(packet_t *p, bool correct_topic, bool retained, int offset, 
 void service_tick(service_t *s, const history_t *h, int64_t now, emit_fn emit);
 void service_message(service_t *s, const history_t *h, const packet_t *p, int64_t now, emit_fn emit);
 const char *measure_mode_name(measure_mode_t mode);
+bool decode_mask(const char *hex, uint8_t mask[MASK_BYTES]);
+void encode_mask(const uint8_t mask[MASK_BYTES], char out[MASK_HEX + 1]);
+int mask_bounds(const uint8_t mask[MASK_BYTES], int *x, int *y, int *x2, int *y2);
 int http_measure(const char *query, const frame_t *frame, sensor_state_t state, int64_t now,
                  char out[RESPONSE], result_t *last);
 void format_centi(char dest[16], int centi);

@@ -130,7 +130,7 @@ static void test_areas(void) {
     assert(strstr(response, "\"max_x\":1,\"max_y\":0") && s.last.valid_pixels == 4);
     view_t v = {.device = "thermal-01", .result = s.last, .low = 20, .high = 80, .now = 1125};
     render(screen, &f, &v);
-    assert(screen[801] == 65535 && screen[38 * 800 + 38] == 65535 && screen[40 * 800 + 40] != 65535);
+    assert(screen[801] == 65535 && screen[38 * 800 + 38] == 65535 && screen[30 * 800 + 30] != 65535);
     v.now += 3000;
     render(screen, &f, &v);
     assert(screen[801] != 65535);
@@ -152,7 +152,7 @@ static void test_areas(void) {
     input(BOX("min", ",\"mode\":\"min\""), 1150, "\"temperature_c\":0.00");
     assert(s.last.avg_centi == 1 && s.last.min_centi == 0 && s.last.max_centi == 2);
     input(Q("pt", ",\"mode\":\"point\""), 1150, "\"mode\":\"point\"");
-    input(Q("row", ",\"x2\":16,\"y2\":10"), 1150, "\"total_pixels\":2");
+    input(Q("row", ",\"x2\":14,\"y2\":10"), 1150, "\"total_pixels\":2");
     input(Q("one", ",\"x2\":15,\"y2\":10"), 1150, "\"total_pixels\":1");
     input(Q("badmode", ",\"mode\":\"other\""), 1150, "UNSUPPORTED_MODE");
     input(Q("null", ",\"mode\":null"), 1150, "BAD_REQUEST");
@@ -204,9 +204,11 @@ static void test_simple(void) {
         input(response, 1100, NULL);
     }
     assert(!strcmp(response, "{\"temp\":22.00}"));
-    input("{\"x\":15,\"y\":10,\"x2\":14,\"y2\":9}", 1100, "{\"avg\":5.50,\"min\":0.00,\"max\":22.00}");
+    input("{\"x\":15,\"y\":10,\"x2\":14,\"y2\":9}", 1100,
+          "{\"avg\":5.50,\"min\":0.00,\"max\":22.00,\"max_x\":15,\"max_y\":10,\"min_x\":14,\"min_y\":9}");
     input(response, 1100, NULL);
-    input("{\"x\":15,\"y\":10,\"x2\":14,\"y2\":9,\"mode\":\"max\"}", 1100, "{\"temp\":22.00}");
+    input("{\"x\":16,\"y\":10,\"x2\":15,\"y2\":9,\"mode\":\"max\"}", 1100,
+          "{\"temp\":22.00,\"max_x\":15,\"max_y\":10}");
     input("{\"x\":32,\"y\":10}", 1100, "{\"error\":\"OUT_OF_RANGE\"}");
     input(response, 1100, NULL);
     input("{\"x\":1}", 1100, "BAD_REQUEST");
@@ -238,6 +240,19 @@ static void test_simple(void) {
     assert(s.pending == 2);
     service_tick(&s, &h, 1340, receive);
     assert(messages == 2 && !s.pending && !strcmp(response, "{\"temp\":0.00}"));
+    region_cache_t cache = {0};
+    s.regions = &cache;
+    input("{\"x\":0,\"y\":0,\"x2\":1,\"y2\":1,\"capture_ts_ms\":1700000001350}", 1350, NULL);
+    input("{\"x\":2,\"y\":0,\"x2\":3,\"y2\":1,\"capture_ts_ms\":1700000001350}", 1350, NULL);
+    assert(s.pending == 2);
+    f.seq++;
+    f.mono = 1375;
+    f.utc = 1700000001375LL;
+    push_frame(&h, &f);
+    service_tick(&s, &h, 1380, receive);
+    assert(messages == 2 && !s.pending && cache.count == 2);
+    assert(cache.items[0].x != cache.items[1].x);
+    s.regions = NULL;
     input(with_id, 1900, "EXPIRED");
     input("{\"v\":1,\"type\":\"ota\",\"request_id\":\"no-ts\",\"device_id\":\"thermal-01\","
           "\"url\":\"http://fixture.test/app.bin\",\"size\":1234}", 1900, "BAD_REQUEST");
@@ -245,32 +260,66 @@ static void test_simple(void) {
     puts("PASS: minimal point/area without NTP or ID, fresh frames, TTL, optional ID and timed queries");
 }
 
-static void test_rotation(const frame_t *f, view_t v) {
-    static uint16_t original[800 * 480];
-    for (int angle = 0; angle <= 90; angle += 90) {
-        int cell = angle ? 15 : 20;
-        for (int check = 0; check < 3; check++) {
-            v.rotation = angle;
-            v.pattern = check == 2;
-            v.result.mode = check == 0 ? MEASURE_POINT : MEASURE_ALL;
-            v.result.x = 31;
-            v.result.y = 23;
-            v.result.x2 = v.result.y2 = 0;
-            render(original, f, &v);
-            int x = check ? 1 : WIDTH * cell - cell + cell / 2;
-            int y = check ? 1 : HEIGHT * cell - cell + cell / 2;
-            if (!v.pattern) {
-                assert(original[angle ? x * 800 + 799 - y : y * 800 + x] == 65535);
-                assert(original[angle ? 439 : 640] == 0x10e4);
-            }
-            v.rotation += 180;
-            render(screen, f, &v);
-            for (int i = 0; i < 800 * 480; i++) {
-                assert(original[i] == screen[800 * 480 - 1 - i]);
-            }
+static void test_regions(const frame_t *f) {
+    view_t v = {.device = "01234567890123456789012345678901", .low = 20, .high = 80, .now = 1010};
+    result_t r = {.seq = 1, .mode = MEASURE_ALL, .measured = 1000, .max_valid = true,
+                  .has_mask = true, .mask = {1}};
+    cache_region(&v.regions, &r);
+    r.seq++;
+    cache_region(&v.regions, &r);
+    assert(v.regions.count == 1 && v.regions.items[0].seq == 2);
+    r.mask[0] = 0;
+    r.mask[3] = 128;
+    r.max_index = 31;
+    r.measured = 1010;
+    cache_region(&v.regions, &r);
+    assert(v.regions.count == 2);
+    // Guard the rows before the framebuffer against top-edge number labels.
+    static uint16_t guarded[800 * (480 + 2)];
+    uint16_t *pixels = guarded + 2 * 800;
+    render(pixels, f, &v);
+    for (int i = 0; i < 2 * 800; i++) {
+        assert(guarded[i] == 0);
+    }
+    assert(pixels[10 * 800 + 10] == 0xf800 && pixels[10 * 800 + 630] == 0xf800);
+    v.now = 1000 + REGION_MS;
+    render(pixels, f, &v);
+    assert(pixels[10 * 800 + 10] != 0xf800 && pixels[10 * 800 + 630] == 0xf800);
+    r.has_mask = false;
+    r.measured = v.now;
+    r.mode = MEASURE_POINT;
+    cache_region(&v.regions, &r);
+    assert(v.regions.count == 2);
+    r.mode = MEASURE_ALL;
+    for (int i = 0; i < MAX_REGIONS; i++) {
+        r.x = r.x2 = i;
+        cache_region(&v.regions, &r);
+    }
+    assert(v.regions.count == MAX_REGIONS);
+    for (int i = 0; i < MAX_REGIONS; i++) {
+        assert(!v.regions.items[i].has_mask);
+    }
+    puts("PASS: region refresh, expiry, eviction, LCD edges and long device ID");
+}
+
+static void test_landscape(const frame_t *f, view_t v) {
+    const int cell = 20;
+    for (int check = 0; check < 3; check++) {
+        v.rotation = 0;
+        v.pattern = check == 2;
+        v.result.mode = check == 0 ? MEASURE_POINT : MEASURE_ALL;
+        v.result.x = 31;
+        v.result.y = 23;
+        v.result.x2 = v.result.y2 = 0;
+        render(screen, f, &v);
+        int x = check ? 1 : WIDTH * cell - cell + cell / 2;
+        int y = check ? 1 : HEIGHT * cell - cell + cell / 2;
+        if (!v.pattern) {
+            assert(screen[y * 800 + x] == 65535);
+            assert(screen[641] == 0x10e4);
         }
     }
-    puts("PASS: LCD 0/90/180/270, point, rectangle, panel and test pattern");
+    puts("PASS: LCD 32x24 landscape, point, rectangle, panel and test pattern");
 }
 
 static void test_calibration(void) {
@@ -315,7 +364,8 @@ static void test_calibration(void) {
     assert(http_measure("x=0&y=0", &frame, READY, 200, body, &last) == 200);
     assert(last.total_pixels == 9 && last.raw_centi == 5000 && last.centi == 5125);
     assert(http_measure("x=0&y=0&x2=4&y2=4", &frame, READY, 200, body, &last) == 200);
-    assert(!strcmp(body, "{\"avg\":51.25,\"min\":30.25,\"max\":103.75}"));
+    assert(!strcmp(body, "{\"avg\":51.25,\"min\":30.25,\"max\":103.75,\"max_x\":1,\"max_y\":0,"
+                         "\"min_x\":0,\"min_y\":0,\"valid_pixels\":25,\"total_pixels\":25}"));
     assert(http_measure("x=0&y=0&x2=31&y2=23&mode=max", &frame, READY, 200, body, &last) == 200);
     assert(last.centi == 10375 && last.max_index == 1);
     assert(last.avg_valid && last.min_valid && last.max_valid && last.raw_centi == 10000);
@@ -356,7 +406,9 @@ static void test_http_measure(void) {
     HTTP("x=15&y=10", 200, "{\"x\":15,\"y\":10,\"temp\":26.70}");
     assert(last.seq == 1 && last.measured == 350 && last.mode == MEASURE_POINT);
     assert(last.x == 15 && last.y == 10 && last.centi == 2670);
-    HTTP("x=10&y=6&x2=20&y2=14", 200, "{\"avg\":26.70,\"min\":24.04,\"max\":29.36}");
+    HTTP("x=10&y=6&x2=20&y2=14", 200,
+         "{\"avg\":26.70,\"min\":24.04,\"max\":29.36,\"max_x\":20,\"max_y\":14,"
+         "\"min_x\":10,\"min_y\":6,\"valid_pixels\":99,\"total_pixels\":99}");
     assert(last.mode == MEASURE_ALL && last.x == 10 && last.y == 6 && last.x2 == 20 && last.y2 == 14);
     assert(last.valid_pixels == 99 && last.total_pixels == 99);
     assert(last.centi == 2670 && last.min_centi == 2404 && last.max_centi == 2936);
@@ -379,22 +431,83 @@ static void test_http_measure(void) {
     HTTP("x=0&y=0", 422, "{\"error\":\"INVALID_PIXEL\"}");
     HTTP("x=0&y=0&x2=7&y2=0", 422, "{\"error\":\"NO_VALID_PIXELS\"}");
     assert(last.mode == MEASURE_POINT && last.centi == -2);
-    HTTP("x=0&y=0&x2=8&y2=0&mode=all", 200, "{\"avg\":20.16,\"min\":20.16,\"max\":20.16}");
+    HTTP("x=0&y=0&x2=8&y2=0&mode=all", 200,
+         "{\"avg\":20.16,\"min\":20.16,\"max\":20.16,\"max_x\":8,\"max_y\":0,"
+         "\"min_x\":8,\"min_y\":0,\"valid_pixels\":1,\"total_pixels\":9}");
+    // Mask region: exact pixels (0,0) and (1,0) without the rest of the rectangle.
+    frame.valid[0] = 255;
+    frame.q50[0] = 1000;
+    uint8_t m[MASK_BYTES] = {0};
+    m[0] = 0x03;
+    char hex[MASK_HEX + 1], q[512];
+    encode_mask(m, hex);
+    snprintf(q, sizeof q, "mask=%s&mode=all", hex);
+    HTTP(q, 200,
+         "{\"avg\":20.01,\"min\":20.00,\"max\":20.02,\"max_x\":1,\"max_y\":0,"
+         "\"min_x\":0,\"min_y\":0,\"valid_pixels\":2,\"total_pixels\":2}");
+    assert(last.has_mask && last.total_pixels == 2 && last.x == 0 && last.y == 0 && last.x2 == 1 && last.y2 == 0);
+    assert(memcmp(last.mask, m, MASK_BYTES) == 0);
+    snprintf(q, sizeof q, "mask=%s&mode=max", hex);
+    HTTP(q, 200, "{\"temp\":20.02,\"max_x\":1,\"max_y\":0}");
+    HTTP("mask=00", 400, "{\"error\":\"BAD_REQUEST\"}");
+    snprintf(q, sizeof q, "mask=%s&x=0&y=0", hex);
+    HTTP(q, 400, "{\"error\":\"BAD_REQUEST\"}");
+    assert(http_measure("mask=03zz", &frame, READY, 350, body, &last) == 400);
+    assert(!strcmp(body, "{\"error\":\"BAD_REQUEST\"}"));
     assert(http_measure("x=0&y=0", &frame, FAULT, 250, body, &last) == 503 && strstr(body, "SENSOR_OFFLINE"));
     assert(http_measure("x=0&y=0", &frame, PAUSED, 250, body, &last) == 503 && strstr(body, "BUSY"));
     assert(http_measure("x=0&y=0", &frame, READY, 351, body, &last) == 503 && strstr(body, "STALE_FRAME"));
     frame.seq = 0;
     assert(http_measure("x=0&y=0", &frame, READY, 351, body, &last) == 503 && strstr(body, "NO_FRAME"));
-    assert(last.seq == 1 && last.mode == MEASURE_ALL && last.valid_pixels == 1 && last.total_pixels == 9);
+    assert(last.seq == 1 && last.mode == MEASURE_MAX && last.valid_pixels == 2 && last.total_pixels == 2 &&
+           last.has_mask && last.centi == 2002);
 #undef HTTP
     puts("PASS: HTTP point, region, extrema, invalid requests, unavailable frames");
 }
 
+static void test_mask_region(void) {
+    memset(&h, 0, sizeof h);
+    memset(s.slots, 0, sizeof s.slots);
+    s.pending = 0;
+    sync_clock(&h, 1000, 1700000001000LL);
+    h.state = READY;
+    frame_t f = {.seq = 7, .mono = 1000};
+    memset(f.valid, 255, sizeof f.valid);
+    for (int i = 0; i < PIXELS; i++) {
+        f.q50[i] = 1000 + i;
+    }
+    push_frame(&h, &f);
+    uint8_t m[MASK_BYTES] = {0};
+    m[0] = 0x03;
+    char hex[MASK_HEX + 1], msg[512];
+    encode_mask(m, hex);
+    snprintf(msg, sizeof msg, "{\"mask\":\"%s\",\"mode\":\"all\"}", hex);
+    input(msg, 1100,
+          "{\"avg\":20.01,\"min\":20.00,\"max\":20.02,\"max_x\":1,\"max_y\":0,\"min_x\":0,\"min_y\":0}");
+    assert(s.last.has_mask && s.last.valid_pixels == 2 && s.last.total_pixels == 2);
+    assert(s.last.x == 0 && s.last.y == 0 && s.last.x2 == 1 && s.last.y2 == 0);
+    snprintf(msg, sizeof msg, "{\"mask\":\"%s\",\"mode\":\"max\"}", hex);
+    input(msg, 1100, "{\"temp\":20.02,\"max_x\":1,\"max_y\":0}");
+    input("{\"mask\":\"00\"}", 1100, "BAD_REQUEST");
+    input("{\"mask\":\"03\",\"x\":1,\"y\":1}", 1100, "BAD_REQUEST");
+    snprintf(msg, sizeof msg, "{\"request_id\":\"mask1\",\"mask\":\"%s\",\"mode\":\"all\"}", hex);
+    input(msg, 1100, "\"region\":\"mask\"");
+    assert(strstr(response, "\"max_x\":1,\"max_y\":0") && strstr(response, "\"avg_c\":20.01"));
+    input(msg, 1100, "\"region\":\"mask\"");
+    m[0] = 0x01;
+    encode_mask(m, hex);
+    snprintf(msg, sizeof msg, "{\"request_id\":\"mask1\",\"mask\":\"%s\",\"mode\":\"all\"}", hex);
+    input(msg, 1100, "REQUEST_ID_CONFLICT");
+    puts("PASS: mask region MQTT queries, coordinates, validation and replay conflict");
+}
+
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     test_http_measure();
     char t[16];
-    uint16_t raw[768] = {0x03b7, 0xfa22, 0xffff, 0};
-    const char *temps[] = {"19.02", "-30.04", "-0.02", "0.00"};
+    uint16_t raw[768] = {0};
+    raw[767] = 0x03b7; raw[735] = 0xfa22; raw[703] = 0xffff; raw[671] = 0;
+    const char *temps[] = {"19.02", "-17.38", "-15.52", "-0.02"};
     frame_t f = {.seq = 1, .generation = 1, .mono = 1000, .utc = 1700000001000LL};
     convert_frame(&f, raw, false, false);
     for (int i = 0; i < 4; i++) {
@@ -406,28 +519,28 @@ int main(void) {
     }
     uint16_t defects[4] = {31, 0x8184, 65535, 0};
     sensor_to_thermal(&f, raw, defects, false, false);
-    assert(f.q50[0] == 1031 && f.q50[767] == 1736 && !(f.valid[0] & 1));
-    assert(!(f.valid[411 / 8] & (1u << (411 % 8))) && (f.valid[31 / 8] & 128));
+    assert(f.q50[0] == 1767 && !(f.valid[31 / 8] & (1u << 7)) && !(f.valid[655 / 8] & (1u << (655 % 8))));
     sensor_to_thermal(&f, raw, defects, true, true);
-    assert(f.q50[0] == 1736 && !(f.valid[767 / 8] & 128));
+    assert(f.q50[767] == 1767 && !(f.valid[(767 - 31) / 8] & (1u << ((767 - 31) % 8))));
     convert_frame(&f, raw, true, true);
-    assert(f.q50[0] == 1767 && f.q50[767] == 1000);
+    assert(f.q50[0] == 1000 && f.q50[767] == 1767);
     convert_frame(&f, raw, false, false);
+    assert(f.q50[0] == 1767 && f.q50[767] == 1000);
     push_frame(&h, &f);
     input(Q("clock", ""), 1125, "CLOCK_UNSYNCED");
     sync_clock(&h, 1000, 1700000001000LL);
     input(Q("warm", ""), 1125, "NO_FRAME");
     h.state = READY;
-    input(R("a", "\"x\":0,\"y\":0", ""), 1125, "\"temperature_c\":20.00");
+    input(R("a", "\"x\":0,\"y\":0", ""), 1125, "\"temperature_c\":35.34");
     input(R("b", "\"x\":31,\"y\":0", ""), 1125, "20.62");
     input(R("c", "\"x\":0,\"y\":23", ""), 1125, "34.72");
-    input(R("d", "\"x\":31,\"y\":23", ""), 1125, "35.34");
+    input(R("d", "\"x\":31,\"y\":23", ""), 1125, "20.00");
     view_t v = {
         .device = "thermal-01", .result = s.last, .low = 20, .high = 80, .sensor = READY, .now = 1125};
-    test_rotation(&f, v);
+    test_regions(&f);
+    test_landscape(&f, v);
     render(screen, &f, &v);
-    assert(screen[470 * 800 + 630] == 65535 && screen[470 * 800 + 631] == 65535 &&
-           screen[465 * 800 + 632] == 0);
+    assert(screen[470 * 800 + 630] == 65535 && screen[470 * 800 + 628] == 0);
     for (int i = 0; i < 4; i++) {
         v.result.x = i % 2 ? 31 : 0;
         v.result.y = i > 1 ? 23 : 0;
@@ -451,6 +564,9 @@ int main(void) {
     input(Q("evil", ",\"ttl_ms\":9007199254740992"), 1125, "BAD_REQUEST");
     input(Q("nul", ",\"tag\":\"\\u0000\""), 1125, NULL);
     input(Q("bad", "") "oops", 1125, NULL);
+    f.seq++;
+    f.q50[10 * WIDTH + 15] = 1335;
+    push_frame(&h, &f);
     packet_t p = {0};
     const char *payload = Q("split", "");
     int length = strlen(payload);
@@ -534,6 +650,7 @@ int main(void) {
     assert(!clock_valid(&h, h.synced_at + 7200000));
     assert(valid_device("thermal-01") && !valid_device("illegal/topic"));
     test_areas();
+    test_mask_region();
     test_commands();
     test_simple();
     test_calibration();

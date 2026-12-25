@@ -10,6 +10,19 @@ for(let i=0;i<768;i++)pixels.writeInt16LE(1100+Math.round(2700*Math.exp(-(((i%32
 // Toggle one pixel every 125 ms and mask its neighbour. Count actual canvas writes.
 pixels[1536]&=~2;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function checkMapSize(page){
+ const map=await page.locator('#map').evaluate(c=>{
+  const r=c.getBoundingClientRect(),panel=c.closest('article').getBoundingClientRect();
+  const layer=c.parentElement.getBoundingClientRect();
+  const pixels=c.getContext('2d').getImageData(0,0,32,24).data;
+  return {width:r.width,height:r.height,left:r.left-panel.left,right:panel.right-r.right,
+          aligned:r.width===layer.width&&r.height===layer.height,
+          opaque:pixels.every((v,i)=>i%4!==3||v===255),overflow:document.body.scrollWidth>innerWidth};
+ });
+ assert(Math.abs(map.width/map.height-4/3)<.002&&map.aligned&&map.opaque,JSON.stringify(map));
+ assert(Math.abs(map.left-1)<.1&&Math.abs(map.right-1)<.1&&!map.overflow,JSON.stringify(map));
+ return map.width;
+}
 async function checkPreview(page,stream){
  await page.waitForFunction(()=>window.paints.length>=10);
  stream.times=[];
@@ -38,8 +51,11 @@ async function checkPreview(page,stream){
  await page.waitForFunction(()=>document.getElementById('empty').textContent.includes('等待新帧'));
  assert(await page.isHidden('#marker'));
  assert(stream.duplicates>0);
+ assert.equal(await page.locator('#map').evaluate(c=>c.getContext('2d').getImageData(31,23,1,1).data[3]),255);
+ // Reboot with a lower device timestamp.
+ stream.start=Date.now();
  stream.mode='ready';
- await page.waitForSelector('#marker:visible');
+ await page.waitForSelector('#marker:visible',{timeout:3000});
  stream.mode='fault';
  await page.waitForFunction(()=>document.getElementById('empty').textContent.includes('探头恢复'));
  assert(await page.isHidden('#marker'));
@@ -57,7 +73,7 @@ async function checkMeasure(browser,width){
  const errors=[],body=Buffer.alloc(1632,255);
  for(let i=0;i<768;i++)body.writeInt16LE(1000+i,2*i);
  body[1536]&=~2;
- let seq=0,mode='ready',demo=false,angle=0,lastSample,cal={};
+ let seq=0,mode='ready',demo=false,angle=0,lastSample,cal={},slowRequests=0;
  page.setDefaultTimeout(5000);
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('http://terminal/**',async route=>{
@@ -65,15 +81,21 @@ async function checkMeasure(browser,width){
   if(path==='/api/measure')return route.fulfill({body:measureHtml,contentType:'text/html'});
   if(path==='/api/config')return route.fulfill({json:{...config,web_rotation:angle,lcd_rotation:180,...cal}});
   if(path!=='/api/frame')return route.fulfill({status:404});
-  if(mode!=='stalled'){seq++;lastSample=Date.now()}
+  if(mode==='jitter'){
+   slowRequests++;
+   if(slowRequests===3)return route.abort('failed');
+   if(slowRequests!==5){seq++;lastSample=Date.now()-120}
+  }else if(mode!=='stalled'){seq++;lastSample=Date.now()}
   const headers={'X-Sensor-State':mode==='fault'?'fault':'ready','X-Frame-Seq':String(seq),'X-Frame-Age-Ms':String(30+Date.now()-lastSample)};
+  if(mode==='jitter')await sleep(160);
   if(req.headers()['x-frame-seq']===String(seq))return route.fulfill({status:204,headers});
   return route.fulfill({body:demo?pixels:body,headers});
  });
  await page.goto('http://terminal/api/measure');
  await page.waitForSelector('#mark:visible');
+ await checkMapSize(page);
  assert.equal(await page.textContent('#value'),'26.70');
- const box=await page.locator('#view').boundingBox();
+ const box=await page.locator('#view .layer').boundingBox();
  const pos=(x,y)=>[box.x+(x+.5)*box.width/32,box.y+(y+.5)*box.height/24];
  await page.mouse.move(...pos(31,23));
  assert.match(await page.textContent('#tip'),/35\.34/);
@@ -96,9 +118,29 @@ async function checkMeasure(browser,width){
  assert.match(await page.textContent('#summary'),/31, 23/);
  await page.click('#point');await page.fill('#x','32');await page.fill('#y','0');
  assert.equal(await page.locator('#coords').evaluate(form=>form.checkValidity()),false);
- await page.fill('#x','0');await page.press('#y','Enter');
- assert.equal(await page.textContent('#value'),'20.00');
- mode='stalled';await page.waitForSelector('#notice:visible');
+ await page.fill('#x','15');await page.fill('#y','10');await page.press('#y','Enter');
+ assert.equal(await page.textContent('#value'),'26.70');
+ if(width===1280){
+  await page.evaluate(()=>{
+   const notice=document.getElementById('notice');
+   window.interruptions=[];
+   new MutationObserver(()=>{if(!notice.hidden)window.interruptions.push(notice.textContent)})
+    .observe(notice,{attributes:true,attributeFilter:['hidden']});
+  });
+  mode='jitter';
+  await sleep(1800);
+  assert.deepEqual(await page.evaluate(()=>window.interruptions),[],'short Wi-Fi delays should not freeze the display');
+  assert(slowRequests>=6);
+  assert.equal(await page.textContent('#value'),'26.70');
+  mode='ready';await sleep(450);
+ }
+ mode='stalled';
+ await page.waitForFunction(()=>document.getElementById('live').textContent==='上一帧');
+ assert.equal(await page.textContent('#value'),'26.70');
+ await page.waitForSelector('#notice:visible');
+ assert.match(await page.textContent('#notice'),/冻结/);
+ assert((await page.locator('#notice').boundingBox()).height<50);
+ await checkMapSize(page);
  assert.equal(await page.textContent('#value'),'—');
  mode='fault';await page.waitForFunction(()=>document.getElementById('notice').textContent.includes('故障'));
  mode='ready';await page.waitForSelector('#mark:visible');
@@ -111,14 +153,13 @@ async function checkMeasure(browser,width){
  await page.mouse.move(0,0);
  await page.screenshot({path:'.pio/measure-'+width+'.png',fullPage:true});
  demo=false;
- for(angle of [90,180,270]){
+ // Landscape layout stays fixed; rotation config no longer changes the aligned view.
+ {
   await page.reload();await page.waitForSelector('#mark:visible');
-  const r=await page.locator('#view').boundingBox();
-  assert(Math.abs(r.width/r.height-(angle===180?4/3:3/4))<.01);
+  const r=await page.locator('#view .layer').boundingBox();
+  assert(Math.abs(r.width/r.height-4/3)<.01);
   for(const [x,y] of [[0,0],[0,23],[31,0],[31,23],[15,10]]){
-   const a=(x+.5)/32,b=(y+.5)/24;
-   const [u,v]=angle===90?[1-b,a]:angle===180?[1-a,1-b]:[b,1-a];
-   const px=r.x+r.width*u,py=r.y+r.height*v;
+   const px=r.x+r.width*(x+.5)/32,py=r.y+r.height*(y+.5)/24;
    await page.mouse.click(px,py);
    assert.equal(await page.textContent('#url'),'/api/measure?x='+x+'&y='+y);
    assert.equal(await page.textContent('#value'),((1000+32*y+x)/50).toFixed(2));
@@ -127,9 +168,20 @@ async function checkMeasure(browser,width){
   }
   await page.click('#area');
   const rect=await page.locator('#mark').boundingBox();
-  assert(Math.abs(rect.width-(angle===180?11*r.width/32:9*r.width/24))<1);
-  assert(Math.abs(rect.height-(angle===180?9*r.height/24:11*r.height/32))<1);
-  if(angle===90)await page.screenshot({path:'.pio/measure-90-'+width+'.png',fullPage:true});
+  assert(Math.abs(rect.width-11*r.width/32)<1);
+  assert(Math.abs(rect.height-9*r.height/24)<1);
+  if(width===1280){
+   for(const [w,h] of [[1920,1080],[768,1024],[844,390],[360,740]]){
+    await page.setViewportSize({width:w,height:h});
+    const size=await checkMapSize(page);
+    if(w===1920)assert(size>r.width);
+    await page.locator('#map').scrollIntoViewIfNeeded();
+    const map=await page.locator('#map').boundingBox();
+    await page.mouse.click(map.x+map.width*31.5/32,map.y+map.height*23.5/24);
+    assert.equal(await page.textContent('#value'),'35.34');
+   }
+   await page.setViewportSize({width,height:900});
+  }
  }
  cal={active_profile:1,p1_name:'EVA',p1_emissivity:1,p1_background:25,p1_gain:1.05,p1_offset:-1.25,p1_window:5,p1_trim:20};
  await page.reload();await page.waitForSelector('#mark:visible');
@@ -187,12 +239,16 @@ async function checkMeasure(browser,width){
   }
   if(p==='/api/status'&&width===1280)await sleep(400);
   if(p==='/api/status'&&stream.area)return route.fulfill({json:{...state,x2:0,y2:0,
-   min_c:-0.02,max_c:72.12,avg_c:53.74,valid_pixels:175,total_pixels:176,...stream.area}});
+   min_c:-0.02,max_c:72.12,avg_c:53.74,valid_pixels:175,total_pixels:176,
+   max_x:0,max_y:0,min_x:15,min_y:10,...stream.area}});
   if(p==='/api/status')return route.fulfill({json:{...state,mqtt_connected:false,result_source:'HTTP',mode:'point'}});
   return route.fulfill({json:p==='/api/config'?{...deviceConfig,mac_address:state.mac_address,pub_topic:'factory/A/up',sub_topic:'factory/A/down'}:{networks:[{ssid:'Test <Network>',rssi:-50}]}});
  });
  await page.goto('http://terminal/');
  await page.waitForSelector('#marker:visible',{timeout:7000});
+ await checkMapSize(page);
+ assert.equal(await page.locator('#map').evaluate(canvas=>
+  canvas.getContext('2d').getImageData(31,23,1,1).data[3]),255,'bottom-right thermal pixel must be painted');
  assert(await page.locator('nav').evaluate(n=>n.scrollWidth<=n.clientWidth));
  await page.screenshot({path:'.pio/overview-'+width+'.png',fullPage:true});
  assert.equal(await page.textContent('#temp'),'53.74 °C');
@@ -212,8 +268,42 @@ async function checkMeasure(browser,width){
  assert.equal(await page.textContent('#pixels'),'175 / 176');
  const box=await page.locator('#marker').boundingBox(),map=await page.locator('#map').boundingBox();
  assert(Math.abs(box.x-map.x)<1&&Math.abs(box.y-map.y)<1);
- assert(Math.abs(box.width-map.width/2)<1&&Math.abs(box.height-map.height*11/24)<1);
+ assert(Math.abs(box.width-map.width*16/32)<1&&Math.abs(box.height-map.height*11/24)<1);
+ assert.equal(await page.textContent('#regionInfo'),'矩形 16 × 11');
+ assert.equal(await page.textContent('#maxPoint'),'(0, 0)');
+ assert.equal(await page.textContent('#minPoint'),'(15, 10)');
+ assert(await page.isHidden('#overlay'));
  assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),'area overflow');
+ stream.area={result_source:'HTTP',mode:'all',mask:'ff'.repeat(96)};
+ await page.waitForFunction(()=>document.getElementById('regionInfo').textContent.startsWith('鞋面掩膜'));
+ assert(await page.isHidden('#marker'));
+ assert(await page.isVisible('#overlay'));
+ const overlay=await page.evaluate(()=>{const d=document.getElementById('overlay').getContext('2d').getImageData(0,0,32,24).data;
+  return {red:[d[0],d[1],d[2],d[3]],cell:d[(5*32+5)*4+3]}});
+ assert(overlay.red[0]===255&&overlay.red[3]===255&&overlay.cell>0);
+ await page.screenshot({path:'.pio/area-mask-'+width+'.png',fullPage:true});
+ // Two shoe regions cached simultaneously: both masks, both max points and both readings.
+ const topMask='ff'.repeat(48)+'00'.repeat(48),botMask='00'.repeat(48)+'ff'.repeat(48);
+ stream.area={result_source:'HTTP',mode:'all',mask:botMask,regions:[
+  {mask:topMask,max_c:22.11,avg_c:19.87,max_x:20,max_y:3,min_x:1,min_y:1,valid_pixels:200,total_pixels:200,age_ms:10},
+  {mask:botMask,max_c:21.44,avg_c:18.62,max_x:8,max_y:17,min_x:2,min_y:13,valid_pixels:200,total_pixels:200,age_ms:12}]};
+ await page.waitForFunction(()=>document.getElementById('regionList').textContent.includes('区域 2'));
+ assert.match(await page.textContent('#regionList'),/区域 1 高22\.11.*区域 2 高21\.44/);
+ const both=await page.evaluate(()=>{const d=document.getElementById('overlay').getContext('2d').getImageData(0,0,32,24).data;
+  return {top:d[(3*32+20)*4],bot:d[(17*32+8)*4],tint:d[(6*32+6)*4+3],tint2:d[(18*32+6)*4+3]}});
+ assert(both.top===255&&both.bot===255&&both.tint>0&&both.tint2>0);
+ await page.screenshot({path:'.pio/area-two-shoes-'+width+'.png',fullPage:true});
+ stream.area={result_source:'HTTP',mode:'all',mask:topMask,result_age_ms:3200,regions:[
+  {mask:topMask,age_ms:3200,max_x:1,max_y:1,max_c:25,avg_c:20},
+  {x:31,y:23,x2:20,y2:18,age_ms:100,max_x:31,max_y:23,max_c:30,avg_c:24}]};
+ await page.waitForFunction(()=>document.getElementById('regionList').textContent.includes('区域 2 高30.00'));
+ assert.match(await page.textContent('#regionInfo'),/鞋面掩膜/);
+ assert.equal(await page.locator('#overlay').evaluate(c=>c.getContext('2d').getImageData(31,23,1,1).data[0]),255);
+ await page.waitForFunction(()=>document.getElementById('regionList').textContent.includes('区域 1 高30.00'));
+ assert(await page.isVisible('#overlay'));
+ stream.area={result_source:'MQTT',mode:'all'};
+ await page.waitForSelector('#marker.area:visible');
+ assert(await page.isHidden('#overlay'));
  for(const [mode,source,value,label] of [['max','HTTP',72.12,'原始最高温'],['min','MQTT',-0.02,'原始最低温'],['avg','HTTP',53.74,'原始平均温']]){
   stream.area={mode,result_source:source,temperature_c:value,profile_name:'EVA',raw_temperature_c:value-1};
   await page.waitForFunction(label=>document.getElementById('rawLabel').textContent===label,label);
@@ -322,9 +412,9 @@ async function checkMeasure(browser,width){
  await page.click('a[href="#overview"]');
  await page.waitForSelector('#marker:visible');
  const rotated=await page.locator('#map').boundingBox(),spot=await page.locator('#marker').boundingBox();
- assert(Math.abs(rotated.width/rotated.height-.75)<.01);
- assert(Math.abs(spot.x+spot.width/2-rotated.x-rotated.width*(23.5-state.y)/24)<1);
- assert(Math.abs(spot.y+spot.height/2-rotated.y-rotated.height*(state.x+.5)/32)<1);
+ assert(Math.abs(rotated.width/rotated.height-4/3)<.01);
+ assert(Math.abs(spot.x+spot.width/2-rotated.x-rotated.width*(state.x+.5)/32)<1);
+ assert(Math.abs(spot.y+spot.height/2-rotated.y-rotated.height*(state.y+.5)/24)<1);
  assert.deepEqual(errors,[]);await page.close();
  console.log('PASS',width,'px: navigation, thermal preview, scan, credentials, partial update, HTTP OTA');
  }

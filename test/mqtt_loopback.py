@@ -64,10 +64,16 @@ async def main():
         client.loop_start()
         assert await asyncio.to_thread(ready.wait, 5)
         box = dict(x=0, y=0, x2=1, y2=1)
-        stats = dict(min=20, avg=20.33, max=20.66)
-        cases = [(dict(x=15, y=10), dict(temp=26.70)), (box, stats),
-                 (dict(box, mode="all"), stats), (dict(x=32, y=0), dict(error="OUT_OF_RANGE"))]
-        cases.extend((dict(box, mode=mode), dict(temp=value)) for mode, value in stats.items())
+        # test/sim.c feeds raw Q50 = 1000 + sensor index through the landscape conversion.
+        stats = dict(min=34.84, avg=35.09, max=35.34)
+        extrema = dict(max_x=0, max_y=0, min_x=1, min_y=1)
+        area_reply = {**stats, **extrema}
+        cases = [(dict(x=15, y=10), dict(temp=27.94)), (box, area_reply),
+                 (dict(box, mode="all"), area_reply), (dict(x=32, y=0), dict(error="OUT_OF_RANGE")),
+                 (dict(box, mode="avg"), dict(temp=stats["avg"])),
+                 (dict(box, mode="max"), dict(temp=stats["max"], max_x=0, max_y=0)),
+                 (dict(box, mode="min"), dict(temp=stats["min"], min_x=1, min_y=1)),
+                 (dict(mask="0300000003" + "00" * 91), area_reply)]
         for request, expected in cases:
             client.publish(sub_topic, json.dumps(request), qos=1)
             assert await asyncio.to_thread(simple.get, timeout=5) == expected
@@ -75,8 +81,8 @@ async def main():
         args = Namespace(host="127.0.0.1", port=port, user=None, device="thermal-01",
                          x=15, y=10, ttl=1500, capture_ms=None, mac=mac)
         result = await asyncio.to_thread(query, args)
-        assert result["temperature_c"] == 26.70 and result["sample_mode"] == "latest"
-        assert compact_result(result) == {"temp": 26.70}
+        assert result["temperature_c"] == 27.94 and result["sample_mode"] == "latest"
+        assert compact_result(result) == {"temp": 27.94}
         args.x = 32
         result = await asyncio.to_thread(query, args)
         assert result["temperature_c"] is None and result["error_code"] == "OUT_OF_RANGE"
@@ -84,18 +90,23 @@ async def main():
         args.x = args.y = 0
         args.capture_ms = time.time_ns()//1_000_000
         result = await asyncio.to_thread(query, args)
-        assert result["temperature_c"] == 20.0 and result["sample_mode"] == "nearest_capture"
+        assert result["temperature_c"] == 35.34 and result["sample_mode"] == "nearest_capture"
         args.capture_ms = None
         args.x = args.y = 1
         args.to = (0, 0)
-        for mode, expected in [(None, 20.33), ("avg", 20.33), ("min", 20.00), ("max", 20.66), ("all", 20.33)]:
+        for mode in (None, "avg", "min", "max", "all"):
+            expected = stats.get(mode, stats["avg"])
             args.mode = mode
             result = await asyncio.to_thread(query, args)
             assert result["temperature_c"] == expected and result["valid_pixels"] == 4
             assert compact_result(result) == (stats if mode in (None, "all") else {"temp": expected})
             if mode in (None, "all"):
-                assert (result["min_x"], result["min_y"], result["max_x"], result["max_y"]) == (0, 0, 1, 1)
-                assert (result["min_c"], result["avg_c"], result["max_c"]) == (20, 20.33, 20.66)
+                assert all(result[k] == v for k, v in extrema.items())
+                assert all(result[k + "_c"] == v for k, v in stats.items())
+            elif mode in ("min", "max"):
+                for axis in ("x", "y"):
+                    key = f"{mode}_{axis}"
+                    assert result[key] == extrema[key]
         args.to = (31, 24)
         result = await asyncio.to_thread(query, args)
         assert result["error_code"] == "OUT_OF_RANGE"

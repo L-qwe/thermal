@@ -9,7 +9,7 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:#f0f6fa;font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
-main{max-width:1152px;margin:auto;padding:28px}
+main{max-width:clamp(1152px,145svh,1920px);margin:auto;padding:clamp(14px,2vw,28px)}
 header,.row,.brand,.legend,.live,.modes,footer{display:flex;align-items:center;gap:10px}
 header,.row,footer{justify-content:space-between}
 header{margin-bottom:24px}
@@ -18,23 +18,22 @@ h1,h2,p,figure{margin:0}h1{font-size:23px}h2{font-size:16px}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 header a,small,label,p,footer,.muted{font-size:13px;color:var(--muted)}
 .layout{display:grid;grid-template-columns:1.85fr minmax(325px,1fr);gap:20px;align-items:start}
-article,aside{min-width:0;background:var(--panel);border-radius:16px;border:1px solid var(--edge);padding:22px}
+article,aside{--pad:22px;min-width:0;background:var(--panel);border-radius:16px;border:1px solid var(--edge);padding:var(--pad)}
 .live{gap:7px;color:var(--muted);font-size:13px}
 .live:before{content:"";height:7px;width:7px;border-radius:50%;background:currentColor}
 .live.ready{color:var(--accent)}.live.fault,#error{color:#ff9393}
 input[type=checkbox]{accent-color:var(--accent);vertical-align:middle}
-figure{margin:14px 0;position:relative;aspect-ratio:4/3;overflow:hidden;cursor:crosshair;touch-action:none;user-select:none;background:#09121a;border-radius:6px}
-canvas,#grid,#notice{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
-.layer{position:absolute;left:50%;top:50%;width:100%;height:100%;transform:translate(-50%,-50%) rotate(var(--angle,0deg))}
-figure.portrait{aspect-ratio:3/4;max-width:max(270px,calc(75svh - 200px));margin-inline:auto}
-.portrait .layer{width:calc(400% / 3);height:75%}
-#grid{background-image:linear-gradient(to right,#fff3 1px,transparent 1px),linear-gradient(to bottom,#fff3 1px,transparent 1px);background-size:3.125% calc(100% / 24)}
+figure{margin:14px calc(-1 * var(--pad));position:relative;aspect-ratio:4/3;overflow:hidden;cursor:crosshair;touch-action:none;user-select:none;background:#09121a}
+canvas,#grid{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+/* Camera-aligned 32x24 grid fills the 4:3 landscape figure. */
+.layer{position:absolute;inset:0}
+#grid{background-image:linear-gradient(to right,#fff3 1px,transparent 1px),linear-gradient(to bottom,#fff3 1px,transparent 1px);background-size:calc(100% / 32) calc(100% / 24)}
 #mark,#tip{position:absolute;pointer-events:none}
 #mark{border:2px solid white;box-shadow:0 0 0 1px #09131cbc,inset 0 0 0 1px #09131cbc}
 #mark.spot{border-radius:100%;transform:translate(-50%,-50%);width:22px;height:22px;display:grid;place-items:center}
 #mark.spot:after{content:"";width:4px;height:4px;background:white;border-radius:50%;box-shadow:0 0 0 1px #09131cbc}
 #tip{background:#09131cef;padding:4px 9px;border-radius:6px;color:white;font-size:13px;white-space:nowrap}
-#notice{display:grid;place-items:center;background:#08131dc9;color:white}
+#notice{position:absolute;left:8px;top:8px;pointer-events:none;background:#08131de0;color:white;border-radius:6px;padding:4px 10px;font-size:13px}
 .legend{color:#d7e6f3;font-size:13px}
 .legend i{height:8px;flex:1;border-radius:5px;background:linear-gradient(90deg,#060c4a,#1053d4,#00d6ee,#ffe43c,#ff7712,#d90815)}
 article p{margin-top:15px}
@@ -56,9 +55,9 @@ input[type=number]{width:100%;background:#0b1620;border:1px solid #354858;border
 .api a{display:block;margin-top:8px;font:14px/1.65 Consolas,monospace;overflow-wrap:anywhere}
 footer{margin-top:14px;flex-wrap:wrap}
 @media(max-width:800px){
- main{padding:14px;max-width:630px}header{margin:5px 0 16px}h1{font-size:19px}
- .layout{grid-template-columns:1fr;gap:12px}article,aside{padding:14px}
- article p{margin-top:9px;font-size:12px}.modes{margin-bottom:14px}figure{margin:10px 0}
+ main{padding:14px}header{margin:5px 0 16px}h1{font-size:19px}
+ .layout{grid-template-columns:1fr;gap:12px}article,aside{--pad:14px}
+ article p{margin-top:9px;font-size:12px}.modes{margin-bottom:14px}figure{margin-block:10px}
  #mark.spot{width:14px;height:14px}footer{gap:4px}
 }
 </style>
@@ -111,15 +110,15 @@ footer{margin-top:14px;flex-wrap:wrap}
  </div>
 </aside>
 </div>
-<footer><span>32 × 24 像素　原始采样</span><span id="frame"></span></footer>
+<footer><span>32 × 24 像素　相机对齐横屏采样</span><span id="frame"></span></footer>
 </main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
 const view=$('view'),mark=$('mark'),tip=$('tip'),ctx=$('map').getContext('2d');
-const image=ctx.createImageData(32,24);
+const image=ctx.createImageData(ctx.canvas.width,ctx.canvas.height);
 const colors=[[6,12,74],[16,83,212],[0,214,238],[255,228,60],[255,119,18],[217,8,21]];
-let low=20,high=80,data=null,selection,drag=null,hover=null,rotation,profile,boot;
+let low=20,high=80,data=null,selection,drag=null,hover=null,configured=false,profile,boot;
 const saved={point:{x:15,y:10},area:{x:10,y:6,x2:20,y2:14},peak:{x:0,y:0,x2:31,y2:23,mode:'max'}};
 const format=n=>(n/100).toFixed(2);
 const coords=(x,y)=>'('+x+', '+y+')';
@@ -226,17 +225,12 @@ $('coords').onsubmit=e=>{
 };
 $('showGrid').onchange=e=>$('grid').hidden=!e.target.checked;
 function locationAt(e){
- const r=view.getBoundingClientRect();
+ const r=ctx.canvas.getBoundingClientRect();
  const px=e.clientX-r.left,py=e.clientY-r.top;
- const portrait=rotation%180===90;
- const cols=portrait?24:32,rows=portrait?32:24;
- const u=Math.min(cols-1,Math.max(0,Math.floor(px*cols/r.width)));
- const v=Math.min(rows-1,Math.max(0,Math.floor(py*rows/r.height)));
- // Invert the display transform after quantizing to the visible pixel grid.
- if(rotation===90)return {x:v,y:23-u,px,py};
- if(rotation===180)return {x:31-u,y:23-v,px,py};
- if(rotation===270)return {x:31-v,y:u,px,py};
- return {x:u,y:v,px,py};
+ const {width,height}=ctx.canvas;
+ const x=Math.min(width-1,Math.max(0,Math.floor(px*width/r.width)));
+ const y=Math.min(height-1,Math.max(0,Math.floor(py*height/r.height)));
+ return {x,y,px,py};
 }
 function showTip(){
  tip.hidden=!hover||!data||!!drag;
@@ -252,7 +246,7 @@ function pick(e){
  else select('area',{x,y,x2,y2});
 }
 view.onpointerdown=e=>{
- if(!e.isPrimary||e.button!==0||rotation===undefined)return;
+ if(!e.isPrimary||e.button!==0||!configured)return;
  view.setPointerCapture(e.pointerId);
  drag=locationAt(e);hover=null;pick(e);
 };
@@ -267,39 +261,50 @@ view.onpointerup=e=>{
 };
 view.onlostpointercapture=view.onpointercancel=()=>{drag=null;hover=null;showTip()};
 view.onpointerleave=()=>{hover=null;showTip()};
+window.addEventListener('resize',()=>{hover=null;showTip()});
 select('point');
 
-// Only one frame request is active. Never show a stale reading under a live marker.
-let seq=0,timer,expiry,controller;
+// One request at a time. A repeated sequence never extends the lifetime of a sample.
+const sampleMs=125,readoutMs=60,delayedMs=500,staleMs=1500;
+let seq=0,timer,lagTimer,expiry,controller;
 function unavailable(message){
- clearTimeout(expiry);
+ clearTimeout(lagTimer);clearTimeout(expiry);
  data=null;seq=0;
+ // Keep the last image for orientation, but remove stale readings and markers.
  $('notice').textContent=message;$('notice').hidden=false;
  $('live').textContent='暂停';$('live').className='live fault';
  $('frame').textContent='';
  refresh();
 }
+function present(body,next,age,estimatedAge){
+ clearTimeout(lagTimer);clearTimeout(expiry);
+ data=new DataView(body);seq=next;
+ $('notice').hidden=true;$('live').className='live ready';$('live').textContent='采集中';
+ $('frame').textContent='帧号 #'+seq+'　采样帧龄 '+age+' ms';
+ draw();refresh();
+ lagTimer=setTimeout(()=>{
+  $('live').textContent='上一帧';$('live').className='live';
+ },Math.max(0,delayedMs-estimatedAge));
+ expiry=setTimeout(()=>unavailable('画面冻结 · 等待新帧'),staleMs-estimatedAge);
+}
 async function poll(){
  if(document.hidden)return;
  const request=new AbortController();
  controller=request;
- const timeout=setTimeout(()=>request.abort(),1200);
- let delay=350;
+ const timeout=setTimeout(()=>request.abort(),1800);
+ let delay=300;
  try{
-  if(rotation===undefined){
+  if(!configured){
    const cfg=await fetch('/api/config',{cache:'no-store',signal:request.signal});
    if(!cfg.ok)throw Error();
    const c=await cfg.json();
    if(controller!==request)return;
-   low=c.low;high=c.high;rotation=c.web_rotation||0;
+   low=c.low;high=c.high;configured=true;
    boot=c.boot_id;
    profile=c.active_profile?Object.fromEntries(['name','emissivity','background','gain','offset','window','trim']
     .map(k=>[k,c['p'+c.active_profile+'_'+k]])):null;
-   view.classList.toggle('portrait',rotation%180===90);
-   view.style.setProperty('--angle',rotation+'deg');
    $('low').textContent=low+' °C';$('high').textContent=high+' °C';
-   const corner={0:'左上',90:'右上',180:'右下',270:'左下'}[rotation];
-   $('origin').textContent='顺时针 '+rotation+'°，原点 (0, 0) 在'+corner+'角。';
+   $('origin').textContent='画面已与可见光相机方位对齐，原点 (0, 0) 在左上角。';
   }
   const headers=seq?{'X-Frame-Seq':String(seq)}:{};
   const start=performance.now();
@@ -308,24 +313,30 @@ async function poll(){
   const body=await res.arrayBuffer();
   if(request!==controller)return;
   const state=res.headers.get('X-Sensor-State');
-  if(boot&&res.headers.get('X-Boot-Id')!==boot)throw Error();
+  if(boot&&res.headers.get('X-Boot-Id')!==boot){
+   configured=false;unavailable('设备重启 · 正在重连');delay=sampleMs;return;
+  }
   const age=Number(res.headers.get('X-Frame-Age-Ms')??NaN),next=Number(res.headers.get('X-Frame-Seq'));
-  if(state!=='ready'||!next||!Number.isFinite(age)||age<0||age>250){
+  if(state!=='ready'||!next){
    unavailable(({fault:'探头故障',paused:'采集暂停',warming_up:'探头准备中'})[state]||'等待有效热帧');
    return;
   }
-  // Aim just after the next 125 ms sample and up to 60 ms sensor readout.
-  delay=Math.max(25,Math.min(125,185-age-(performance.now()-start)/2));
-  if(res.status===204||next===seq)return;
+  if(!Number.isFinite(age)||age<0||!Number.isInteger(next)||next<1)throw Error();
+  const estimatedAge=age+(performance.now()-start)/2;
+  if(estimatedAge>=staleMs){unavailable('画面冻结 · 等待新帧');return}
+  // Avoid tight polling on duplicates. Fetch promptly after a slow response.
+  delay=Math.max(25,Math.min(sampleMs,sampleMs+readoutMs-estimatedAge));
+  if(res.status===204||next===seq){
+   if(estimatedAge>=sampleMs+readoutMs)delay=sampleMs;
+   return;
+  }
   if(body.byteLength!==1632)throw Error();
-  data=new DataView(body);seq=next;
-  $('notice').hidden=true;$('live').className='live ready';$('live').textContent='采集中';
-  $('frame').textContent='帧号 #'+seq+'　采样帧龄 '+age+' ms';
-  draw();refresh();
-  clearTimeout(expiry);
-  expiry=setTimeout(()=>unavailable('画面冻结 · 等待新帧'),250-age);
+  present(body,next,age,estimatedAge);
  }catch{
-  if(request===controller){rotation=undefined;unavailable('连接中断 · 正在重试')}
+  if(request!==controller)return;
+  // A transient Wi-Fi error should not clear the sample or reload configuration.
+  if(data)delay=sampleMs;
+  else unavailable('连接中断 · 正在重试');
  }finally{
   clearTimeout(timeout);
   if(request===controller)timer=setTimeout(poll,delay);
@@ -334,7 +345,7 @@ async function poll(){
 document.addEventListener('visibilitychange',()=>{
  clearTimeout(timer);
  controller?.abort();controller=null;
- if(document.hidden){rotation=undefined;unavailable('等待新帧')}
+ if(document.hidden){configured=false;unavailable('等待新帧')}
  else poll();
 });
 poll();

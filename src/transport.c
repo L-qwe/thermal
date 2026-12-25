@@ -174,6 +174,7 @@ void mqtt_task(void *arg) {
     if (s) {
         s->device = cfg.device;
         s->boot = boot;
+        s->regions = &regions;
         s->start_ota = schedule_ota;
     }
     if (!requests || !replies || !s || xTaskCreate(commands, "commands", 11264, s, 7, NULL) != pdPASS) {

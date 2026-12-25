@@ -52,25 +52,29 @@ static esp_err_t display(void) {
     uint32_t previous = 0;
     for (;;) {
         lock();
+        int64_t now = ms();
+        const frame_t *latest = history->count ? &history->frames[history->head] : &snapshot;
+        if (latest->seq == previous && now - drawn < 250) {
+            unlock();
+            delay_ms(12);
+            continue;
+        }
         view_t view = {.device = cfg.device,
                        .wifi = status.wifi,
                        .mqtt = status.mqtt,
-                       .synced = clock_valid(history, ms()),
+                       .synced = clock_valid(history, now),
                        .sensor = history->state,
                        .result = status.result,
-                       .now = ms(),
+                       .now = now,
+                       .regions = regions,
                        .low = cfg.low,
                        .high = cfg.high,
                        .rotation = cfg.lcd_rotation,
                        .pattern = cfg.pattern};
         if (history->count) {
-            snapshot = history->frames[history->head];
+            snapshot = *latest;
         }
         unlock();
-        if (snapshot.seq == previous && view.now - drawn < 250) {
-            delay_ms(12);
-            continue;
-        }
         render(fb[back], &snapshot, &view);
         CHECK(esp_lcd_panel_draw_bitmap(panel, 0, 0, 800, 480, fb[back]));
         // Flush stale notifications after submission. Allow two complete bounce cycles.

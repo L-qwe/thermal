@@ -22,36 +22,22 @@ static const uint8_t font[][5] = {
     {56, 68, 68, 68, 56},   {124, 20, 20, 20, 8},  {8, 20, 20, 24, 124},  {124, 8, 4, 4, 8},
     {72, 84, 84, 84, 32},   {4, 63, 68, 64, 32},   {60, 64, 64, 32, 124}, {28, 32, 64, 32, 28},
     {60, 64, 48, 64, 60},   {68, 40, 16, 40, 68},  {12, 80, 80, 80, 60},  {68, 100, 84, 76, 68}};
-// Logical coordinates map directly into the physical 800 x 480 RGB buffer.
-// This keeps the two DMA buffers and avoids a third, rotated copy in PSRAM.
+// Fixed 800 x 480 display with a 640 x 480 thermal grid on the left.
 typedef struct {
     uint16_t *fb;
-    int width, height, origin, dx, dy;
+    int width, height;
 } surface_t;
 
-static surface_t surface(uint16_t *fb, int rotation) {
-    switch (rotation) {
-    case 90:
-        return (surface_t){fb, 480, 800, 799, 800, -1};
-    case 180:
-        return (surface_t){fb, 800, 480, 800 * 480 - 1, -1, -800};
-    case 270:
-        return (surface_t){fb, 480, 800, 479 * 800, -800, 1};
-    default:
-        return (surface_t){fb, 800, 480, 0, 1, 800};
-    }
+static surface_t surface(uint16_t *fb) {
+    return (surface_t){fb, 800, 480};
 }
 static inline void dot(const surface_t *s, int x, int y, uint16_t color) {
-    s->fb[s->origin + x * s->dx + y * s->dy] = color;
+    s->fb[y * 800 + x] = color;
 }
-// Fill in physical scan order even for portrait layouts.
 static void fill(const surface_t *s, int x, int y, int w, int h, uint16_t color) {
-    int first = s->origin + (s->dx < 0 ? x + w - 1 : x) * s->dx + (s->dy < 0 ? y + h - 1 : y) * s->dy;
-    int cols = s->width == 800 ? w : h;
-    int rows = s->width == 800 ? h : w;
-    for (int row = 0; row < rows; row++) {
-        uint16_t *line = &s->fb[first + row * 800];
-        for (int col = 0; col < cols; col++) {
+    for (int row = 0; row < h; row++) {
+        uint16_t *line = &s->fb[(y + row) * 800 + x];
+        for (int col = 0; col < w; col++) {
             line[col] = color;
         }
     }
@@ -106,11 +92,73 @@ static void indicator(const surface_t *fb, int x, int y, const char *s, bool on)
     label(fb, x + 91, y, on ? "ON" : "OFF", 2, on ? 0x572f : 0xfa89);
 }
 
+// Draw the outline of one region (mask or rectangle) and a red cross on its max pixel.
+static void draw_region(const surface_t *fb, int cell, const result_t *e, int index) {
+    if (e->has_mask) {
+        for (int y = 0; y < HEIGHT; y++) {
+            for (int x = 0; x < WIDTH; x++) {
+                int i = y * WIDTH + x;
+                if (!(e->mask[i / 8] & (1u << (i % 8)))) {
+                    continue;
+                }
+                int x0 = x * cell, y0 = y * cell;
+                if (y == 0 || !(e->mask[(i - WIDTH) / 8] & (1u << ((i - WIDTH) % 8)))) {
+                    fill(fb, x0, y0, cell, 2, 65535);
+                }
+                if (y == HEIGHT - 1 || !(e->mask[(i + WIDTH) / 8] & (1u << ((i + WIDTH) % 8)))) {
+                    fill(fb, x0, y0 + cell - 2, cell, 2, 65535);
+                }
+                if (x == 0 || !(e->mask[(i - 1) / 8] & (1u << ((i - 1) % 8)))) {
+                    fill(fb, x0, y0, 2, cell, 65535);
+                }
+                if (x == WIDTH - 1 || !(e->mask[(i + 1) / 8] & (1u << ((i + 1) % 8)))) {
+                    fill(fb, x0 + cell - 2, y0, 2, cell, 65535);
+                }
+            }
+        }
+    } else {
+        int x0 = cell * (e->x < e->x2 ? e->x : e->x2), x1 = cell * (e->x > e->x2 ? e->x : e->x2) + cell - 1;
+        int y0 = cell * (e->y < e->y2 ? e->y : e->y2), y1 = cell * (e->y > e->y2 ? e->y : e->y2) + cell - 1;
+        for (int d = 0; d < 4; d++) {
+            uint16_t color = d == 0 || d == 3 ? 0 : 65535;
+            for (int x = x0 + d; x <= x1 - d; x++) {
+                dot(fb, x, y0 + d, color);
+                dot(fb, x, y1 - d, color);
+            }
+            for (int y = y0 + d; y <= y1 - d; y++) {
+                dot(fb, x0 + d, y, color);
+                dot(fb, x1 - d, y, color);
+            }
+        }
+    }
+    if (!e->max_valid) {
+        return;
+    }
+    int cx = cell * (e->max_index % WIDTH) + cell / 2;
+    int cy = cell * (e->max_index / WIDTH) + cell / 2;
+    for (int d = -8; d <= 8; d++) {
+        for (int w = -1; w <= 1; w++) {
+            uint16_t color = (w == -1 || w == 1) ? 0 : 0xf800;
+            if (cx + d >= 0 && cx + d < WIDTH * cell) {
+                dot(fb, cx + d, cy + w, color);
+            }
+            if (cy + d >= 0 && cy + d < HEIGHT * cell) {
+                dot(fb, cx + w, cy + d, color);
+            }
+        }
+    }
+    char tag[2] = {'0' + index, 0};
+    // Keep the entire 5 x 7 glyph inside the thermal grid at all four corners.
+    int x = cx + 12 <= WIDTH * cell ? cx + 7 : cx - 12;
+    label(fb, x, cy >= 12 ? cy - 12 : cy + 5, tag, 1, 65535);
+}
+
 void render(uint16_t *pixels, const frame_t *f, const view_t *v) {
-    surface_t screen = surface(pixels, v->rotation);
+    surface_t screen = surface(pixels);
     const surface_t *fb = &screen;
-    bool portrait = fb->width == 480;
-    int cell = portrait ? 15 : 20;
+    // True 4:3 landscape: 32x24 camera-aligned grid fills 640x480 with 20px cells,
+    // and a 160px always-landscape sidebar on the right.
+    int cell = 20;
     if (v->pattern) {
         test_pattern(fb);
         return;
@@ -129,102 +177,91 @@ void render(uint16_t *pixels, const frame_t *f, const view_t *v) {
             fill(fb, x * cell, y * cell, cell, cell, color);
         }
     }
-    if (portrait) {
-        fill(fb, 0, 360, 480, 440, 0x10e4);
-    } else {
-        fill(fb, 640, 0, 160, 480, 0x10e4);
-    }
+    fill(fb, WIDTH * cell, 0, 800 - WIDTH * cell, 480, 0x10e4);
     const result_t *r = &v->result;
     int64_t age = v->now - r->measured;
-    if (r->seq && age < 3000 && r->mode != MEASURE_POINT) {
-        int x0 = cell * (r->x < r->x2 ? r->x : r->x2), x1 = cell * (r->x > r->x2 ? r->x : r->x2) + cell - 1;
-        int y0 = cell * (r->y < r->y2 ? r->y : r->y2), y1 = cell * (r->y > r->y2 ? r->y : r->y2) + cell - 1;
-        for (int d = 0; d < 4; d++) {
-            uint16_t color = d == 0 || d == 3 ? 0 : 65535;
-            for (int x = x0 + d; x <= x1 - d; x++) {
-                dot(fb, x, y0 + d, color);
-                dot(fb, x, y1 - d, color);
-            }
-            for (int y = y0 + d; y <= y1 - d; y++) {
-                dot(fb, x0 + d, y, color);
-                dot(fb, x1 - d, y, color);
-            }
+    const result_t *visible[MAX_REGIONS];
+    int shown = 0;
+    for (int i = 0; i < v->regions.count; i++) {
+        const result_t *e = &v->regions.items[i];
+        if (region_visible(e, v->now)) {
+            visible[shown++] = e;
+            draw_region(fb, cell, e, shown);
         }
-    } else if (r->seq && age < 3000) {
-        int cx = cell * r->x + cell / 2, cy = cell * r->y + cell / 2;
-        for (int d = -14; d <= 14; d++) {
-            for (int w = -2; w <= 2; w++) {
-                uint16_t color = (w == -2 || w == 2) ? 0 : 65535;
-                if (cx + d >= 0 && cx + d < WIDTH * cell) {
-                    dot(fb, cx + d, cy + w, color);
-                }
-                if (cy + d >= 0 && cy + d < HEIGHT * cell) {
-                    dot(fb, cx + w, cy + d, color);
+    }
+    if (!shown && r->seq && age < 3000) {
+        if (r->mode == MEASURE_POINT) {
+            int cx = cell * r->x + cell / 2, cy = cell * r->y + cell / 2;
+            for (int d = -14; d <= 14; d++) {
+                for (int w = -2; w <= 2; w++) {
+                    uint16_t color = (w == -2 || w == 2) ? 0 : 65535;
+                    if (cx + d >= 0 && cx + d < WIDTH * cell) {
+                        dot(fb, cx + d, cy + w, color);
+                    }
+                    if (cy + d >= 0 && cy + d < HEIGHT * cell) {
+                        dot(fb, cx + w, cy + d, color);
+                    }
                 }
             }
+        } else {
+            draw_region(fb, cell, r, 1);
         }
     }
     char buf[48];
-    int left = portrait ? 24 : 655;
-    if (portrait) {
-        label(fb, left, 388, v->device, 2, 65535);
-    } else {
-        for (int i = 0; v->device[i]; i += 11) {
-            snprintf(buf, sizeof buf, "%.11s", v->device + i);
-            label(fb, left, 12 + i / 11 * 18, buf, 2, 65535);
-            if (strlen(v->device + i) <= 11) {
-                break;
-            }
-        }
+    int left = WIDTH * cell + 8;
+    for (int i = 0, len = (int)strlen(v->device); i < len; i += 22) {
+        snprintf(buf, sizeof buf, "%.22s", v->device + i);
+        label(fb, left, 8 + i / 22 * 14, buf, 1, 65535);
     }
-    label(fb, left, portrait ? 430 : 78,
+    label(fb, left, 44,
           v->sensor == READY   ? "LIVE"
           : v->sensor == PAUSED ? "OTA PAUSED"
           : v->sensor == FAULT ? "FROZEN"
                                : "STARTING",
-          2, v->sensor == READY ? 0x572f : 0xfa89);
+          1, v->sensor == READY ? 0x572f : 0xfa89);
     snprintf(buf, sizeof buf, "#%" PRIu32, f->seq);
-    label(fb, portrait ? 167 : left, portrait ? 430 : 101, buf, 2, 65535);
-    if (f->seq) {
-        snprintf(buf, sizeof buf, "%" PRId64 " MS", v->now - f->mono);
-    } else {
-        strcpy(buf, "NO FRAME");
-    }
-    label(fb, portrait ? 320 : left, portrait ? 430 : 124, buf, portrait && strlen(buf) > 12 ? 1 : 2, 0xc69a);
-    int bar = portrait ? 432 : 132;
+    label(fb, left, 60, buf, 1, 65535);
+    int bar = 136;
     for (int x = 0; x < bar; x++) {
-        fill(fb, left + x, portrait ? 476 : 156, 1, 12, palette[x * 255 / (bar - 1)]);
+        fill(fb, left + x, 80, 1, 10, palette[x * 255 / (bar - 1)]);
     }
     snprintf(buf, sizeof buf, "%d TO %d C", v->low, v->high);
-    label(fb, left, portrait ? 504 : 180, buf, !portrait && strlen(buf) > 12 ? 1 : 2, 65535);
-    const char *caption = r->mode == MEASURE_POINT ? "LAST POINT" : r->mode == MEASURE_MIN ? "AREA MIN"
-                          : r->mode == MEASURE_MAX ? "AREA MAX" : "AREA AVG";
-    label(fb, left, portrait ? 566 : 222, caption, 2, 0xc69a);
-    if (r->seq) {
-        format_centi(buf, r->centi);
-        strcat(buf, " C");
-        label(fb, left, portrait ? 607 : 247, buf, !portrait && strlen(buf) > 8 ? 2 : 3, 0x57d6);
-        if (r->mode == MEASURE_POINT) {
-            snprintf(buf, sizeof buf, "X%d Y%d", r->x, r->y);
+    label(fb, left, 96, buf, 1, 65535);
+    label(fb, left, 120, "SHOE AREAS", 1, 0xc69a);
+    for (int i = 0; i < shown; i++) {
+        const result_t *e = visible[i];
+        int y = 138 + 30 * i;
+        char hi[16] = "--", av[16] = "--";
+        if (e->max_valid) {
+            format_centi(hi, e->max_centi);
+        }
+        if (e->avg_valid) {
+            format_centi(av, e->avg_centi);
+        }
+        snprintf(buf, sizeof buf, "%d H%s A%s", i + 1, hi, av);
+        label(fb, left, y, buf, 1, 0x57d6);
+        if (e->max_valid) {
+            snprintf(buf, sizeof buf, "  %d,%d  %dPX", e->max_index % WIDTH, e->max_index / WIDTH, e->total_pixels);
         } else {
-            snprintf(buf, sizeof buf, "%d,%d-%d,%d", r->x, r->y, r->x2, r->y2);
+            snprintf(buf, sizeof buf, "  --  %dPX", e->total_pixels);
         }
-        label(fb, left, portrait ? 657 : 276, buf, 2, 65535);
-        if (r->mode == MEASURE_ALL) {
-            char low[16], high[16];
-            format_centi(low, r->min_centi);
-            format_centi(high, r->max_centi);
-            snprintf(buf, sizeof buf, "L %s H %s", low, high);
-            label(fb, left, portrait ? 695 : 297, buf, portrait ? 2 : 1, 65535);
-        }
-        snprintf(buf, sizeof buf, "%" PRId64 " S AGO", age / 1000);
-        label(fb, left, portrait ? 737 : 315, buf, 2, 0xc69a);
-    } else {
-        label(fb, left, portrait ? 607 : 252, "--", 3, 65535);
+        label(fb, left, y + 12, buf, 1, 65535);
     }
-    int ix = portrait ? 305 : left, iy = portrait ? 566 : 350, step = portrait ? 53 : 31;
-    indicator(fb, ix, iy, "SENSOR", v->sensor == READY);
-    indicator(fb, ix, iy + step, "WI-FI", v->wifi);
-    indicator(fb, ix, iy + 2 * step, "MQTT", v->mqtt);
-    indicator(fb, ix, iy + 3 * step, "CLOCK", v->synced);
+    if (!shown) {
+        const char *caption = r->mode == MEASURE_POINT ? "LAST POINT" : r->mode == MEASURE_MIN ? "AREA MIN"
+                              : r->mode == MEASURE_MAX ? "AREA MAX" : "AREA AVG";
+        label(fb, left, 138, caption, 1, 0xc69a);
+        if (r->seq) {
+            format_centi(buf, r->centi);
+            strcat(buf, " C");
+            label(fb, left, 154, buf, 2, 0x57d6);
+        } else {
+            label(fb, left, 154, "--", 2, 65535);
+        }
+    }
+    int iy = 344, step = 28;
+    indicator(fb, left, iy, "SENSOR", v->sensor == READY);
+    indicator(fb, left, iy + step, "WI-FI", v->wifi);
+    indicator(fb, left, iy + 2 * step, "MQTT", v->mqtt);
+    indicator(fb, left, iy + 3 * step, "CLOCK", v->synced);
 }

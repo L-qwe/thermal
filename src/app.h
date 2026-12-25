@@ -84,6 +84,7 @@ bool provision(const credentials_t *creds, bool ble);
 bool portal_scan_start(void);
 cJSON *scan_results(void);
 cJSON *device_info(void);
+extern region_cache_t regions; // Protected by the status mutex.
 // Call while holding the status mutex and the maintenance semaphore.
 const char *start_ota_locked(const ota_spec_t *spec, const char *request_id);
 const char *ota_state(const char *phase);

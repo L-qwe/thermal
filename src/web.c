@@ -5,8 +5,9 @@
 
 extern const char index_html[] asm("_binary_index_html_start");
 extern const char measure_html[] asm("_binary_measure_html_start");
-// Only the HTTP server task accesses this. The LCD keeps its MQTT result.
+// HTTP keeps its own last result. Both transports share the area cache under lock.
 static result_t last_http;
+region_cache_t regions;
 #define GET(o, k) cJSON_GetObjectItemCaseSensitive(o, k)
 #define STR(k, v) cJSON_AddStringToObject(o, k, v)
 #define NUM(k, v) cJSON_AddNumberToObject(o, k, v)
@@ -30,11 +31,36 @@ cJSON *device_info(void) {
     STR("ap_ssid", cfg.ap);
     return o;
 }
+
+static void area_stats(cJSON *o, const result_t *r) {
+    NUM("valid_pixels", r->valid_pixels);
+    NUM("total_pixels", r->total_pixels);
+    if (r->avg_valid) {
+        NUM("avg_c", r->avg_centi / 100.0);
+    }
+    if (r->max_valid) {
+        NUM("max_c", r->max_centi / 100.0);
+        NUM("max_x", r->max_index % WIDTH);
+        NUM("max_y", r->max_index / WIDTH);
+    }
+    if (r->min_valid) {
+        NUM("min_c", r->min_centi / 100.0);
+        NUM("min_x", r->min_index % WIDTH);
+        NUM("min_y", r->min_index / WIDTH);
+    }
+    if (r->has_mask) {
+        char hex[MASK_HEX + 1];
+        encode_mask(r->mask, hex);
+        STR("mask", hex);
+    }
+}
+
 static cJSON *snapshot(void) {
     cJSON *o = device_info();
     lock();
     int64_t now = ms();
     status_t st = status;
+    region_cache_t cache = regions;
     bool sync = clock_valid(history, now);
     sensor_state_t sensor = history->state;
     const frame_t *f = &history->frames[history->head];
@@ -82,20 +108,27 @@ static cJSON *snapshot(void) {
         if (st.result.mode != MEASURE_POINT) {
             NUM("x2", st.result.x2);
             NUM("y2", st.result.y2);
-            NUM("valid_pixels", st.result.valid_pixels);
-            NUM("total_pixels", st.result.total_pixels);
-            if (st.result.avg_valid) {
-                NUM("avg_c", st.result.avg_centi / 100.0);
-            }
-            if (st.result.min_valid) {
-                NUM("min_c", st.result.min_centi / 100.0);
-            }
-            if (st.result.max_valid) {
-                NUM("max_c", st.result.max_centi / 100.0);
-            }
+            area_stats(o, &st.result);
         }
         NUM("measured_seq", st.result.seq);
         NUM("result_age_ms", now - st.result.measured);
+    }
+    cJSON *list = cJSON_AddArrayToObject(o, "regions");
+    for (int i = 0; i < cache.count; i++) {
+        const result_t *e = &cache.items[i];
+        if (!region_visible(e, now)) {
+            continue;
+        }
+        cJSON *item = cJSON_CreateObject();
+        area_stats(item, e);
+        cJSON_AddNumberToObject(item, "age_ms", now - e->measured);
+        if (!e->has_mask) {
+            cJSON_AddNumberToObject(item, "x", e->x);
+            cJSON_AddNumberToObject(item, "y", e->y);
+            cJSON_AddNumberToObject(item, "x2", e->x2);
+            cJSON_AddNumberToObject(item, "y2", e->y2);
+        }
+        cJSON_AddItemToArray(list, item);
     }
     return o;
 }
@@ -222,6 +255,11 @@ static esp_err_t get_frame(httpd_req_t *req, const char *query) {
     if (query) {
         char body[RESPONSE];
         int code = http_measure(query, &f, state, now, body, &last_http);
+        if (code == 200) {
+            lock();
+            cache_region(&regions, &last_http);
+            unlock();
+        }
         httpd_resp_set_type(req, "application/json");
         if (code != 200) {
             httpd_resp_set_status(req, code == 400 ? "400 Bad Request" :
