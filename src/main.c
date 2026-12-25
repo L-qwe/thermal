@@ -152,7 +152,10 @@ void app_main(void) {
     }
     gpio_set_direction(PIN_BOOT, GPIO_MODE_INPUT);
     gpio_set_pull_mode(PIN_BOOT, GPIO_PULLUP_ONLY);
-    task(lcd_task, "lcd", 6144, 4);
+    // Install the RGB interrupts and render on the same core, away from Wi-Fi on CPU0.
+    if (xTaskCreatePinnedToCore(lcd_task, "lcd", 6144, NULL, 4, NULL, portNUM_PROCESSORS - 1) != pdPASS) {
+        ESP_LOGE("app", "task unavailable: lcd");
+    }
     delay_ms(100);
     task(sensor_task, "mlx", 5120, 9);
     wifi_start();

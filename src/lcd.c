@@ -1,16 +1,18 @@
 #include "app.h"
 #include "board.h"
 #include "render.h"
+#include "scanout.h"
+#include "esp_heap_caps.h"
 #include "driver/ledc.h"
 #include "driver/gpio.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_rgb.h"
 
-static bool IRAM_ATTR finished(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *ev,
-                               void *ctx) {
-    BaseType_t wake = pdFALSE;
-    vTaskNotifyGiveFromISR((TaskHandle_t)ctx, &wake);
-    return wake == pdTRUE;
+static scanout_t scan;
+
+static bool IRAM_ATTR fill_block(esp_lcd_panel_handle_t panel, void *buffer, int pos_px, int len, void *ctx) {
+    fill_scanout(ctx, buffer, pos_px);
+    return false;
 }
 
 static esp_err_t display(void) {
@@ -20,17 +22,23 @@ static esp_err_t display(void) {
     esp_lcd_rgb_panel_config_t params = LCD_CONFIG;
     gpio_set_direction(params.disp_gpio_num, GPIO_MODE_OUTPUT);
     gpio_set_level(params.disp_gpio_num, params.flags.disp_active_low);
-    esp_lcd_rgb_panel_event_callbacks_t cb = {.on_frame_buf_complete = finished};
-    uint16_t *fb[2];
+    esp_lcd_rgb_panel_event_callbacks_t cb = {.on_bounce_empty = fill_block};
 #define CHECK(op)                                                                                            \
     do {                                                                                                     \
         esp_err_t rc = (op);                                                                                 \
         if (rc != ESP_OK)                                                                                    \
             return rc;                                                                                       \
     } while (0)
+    for (int i = 0; i < 2; i++) {
+        scan.frames[i].pixels = heap_caps_aligned_calloc(64, LCD_W * LCD_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+        if (!scan.frames[i].pixels) {
+            heap_caps_free(scan.frames[0].pixels);
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    prepare_scanout(&scan.frames[0]);
     CHECK(esp_lcd_new_rgb_panel(&params, &panel));
-    CHECK(esp_lcd_rgb_panel_register_event_callbacks(panel, &cb, xTaskGetCurrentTaskHandle()));
-    CHECK(esp_lcd_rgb_panel_get_frame_buffer(panel, 2, (void **)&fb[0], (void **)&fb[1]));
+    CHECK(esp_lcd_rgb_panel_register_event_callbacks(panel, &cb, &scan));
     CHECK(esp_lcd_panel_reset(panel));
     CHECK(esp_lcd_panel_init(panel));
     CHECK(esp_lcd_panel_disp_on_off(panel, true));
@@ -75,22 +83,33 @@ static esp_err_t display(void) {
             snapshot = *latest;
         }
         unlock();
-        render(fb[back], &snapshot, &view);
-        CHECK(esp_lcd_panel_draw_bitmap(panel, 0, 0, 800, 480, fb[back]));
-        // Flush stale notifications after submission. Allow two complete bounce cycles.
-        ulTaskNotifyTake(pdTRUE, 0);
-        for (int n = 0; n < 2; n++) {
-            if (!ulTaskNotifyTake(pdFALSE, pdMS_TO_TICKS(150))) {
-                return ESP_ERR_TIMEOUT;
+        lcd_frame_t *frame = &scan.frames[back];
+        render(frame->pixels, &snapshot, &view);
+        prepare_scanout(frame);
+        atomic_store_explicit(&scan.published, back, memory_order_release);
+        // Never write the other buffer until the new one has been scanned.
+        int64_t deadline = ms() + 150;
+        while (atomic_load_explicit(&scan.completed, memory_order_acquire) != back) {
+            if (ms() >= deadline) {
+                ESP_LOGW("lcd", "scan timeout, requesting restart at VSYNC");
+                CHECK(esp_lcd_rgb_panel_restart(panel));
+                deadline = ms() + 1000;
             }
+            delay_ms(2);
         }
         if (!lit) {
             CHECK(ledc_channel_config(&bl));
             lit = true;
+            ESP_LOGI("lcd", "RGB ready, core=%d, target PCLK=%u Hz, block=%d lines",
+                     xPortGetCoreID(), (unsigned)params.timings.pclk_hz, LCD_BLOCK_LINES);
         }
         back ^= 1;
         previous = snapshot.seq;
         drawn = view.now;
+        // A static test pattern needs continuous scanout but no further rendering.
+        if (view.pattern) {
+            vTaskSuspend(NULL);
+        }
         delay_ms(8);
     }
 }

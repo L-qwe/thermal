@@ -1,5 +1,6 @@
 #include "thermal.h"
 #include "render.h"
+#include "scanout.h"
 #include "cJSON.h"
 #include <assert.h>
 #include <stdio.h>
@@ -302,6 +303,59 @@ static void test_regions(const frame_t *f) {
     puts("PASS: region refresh, expiry, eviction, LCD edges and long device ID");
 }
 
+static void test_scanout(const frame_t *f, view_t v) {
+    static uint16_t second[LCD_W * LCD_H], block[LCD_W * LCD_BLOCK_LINES];
+    scanout_t s = {.frames = {{.pixels = screen}, {.pixels = second}}};
+    render(screen, f, &v);
+    v.pattern = true;
+    render(second, f, &v);
+    prepare_scanout(&s.frames[0]);
+    prepare_scanout(&s.frames[1]);
+    int external = 0;
+    for (int y = 0; y < LCD_H; y++) {
+        uint8_t flags = s.frames[0].repeat[y];
+        if (!(flags & REPEAT_MAP)) {
+            external += MAP_W;
+        }
+        if (!(flags & REPEAT_SIDEBAR)) {
+            external += LCD_W - MAP_W;
+        }
+        if (y % LCD_BLOCK_LINES == 0) {
+            assert(!flags);
+        }
+    }
+    assert(external < LCD_W * LCD_H / 2);
+    // Publish in the middle of a scan. All rows must still belong to the old frame.
+    for (int pass = 0; pass < 3; pass++) {
+        const int expected = pass % 2;
+        for (int y = 0; y < LCD_H; y += LCD_BLOCK_LINES) {
+            if (y == LCD_H / 2) {
+                atomic_store(&s.published, 1 - expected);
+            }
+            memset(block, 0xa5, sizeof block);
+            fill_scanout(&s, block, y * LCD_W);
+            assert(!memcmp(block, s.frames[expected].pixels + y * LCD_W, sizeof block));
+            if (pass && y + LCD_BLOCK_LINES < LCD_H) {
+                assert(atomic_load(&s.completed) != expected);
+            }
+        }
+        assert(atomic_load(&s.completed) == expected);
+    }
+    // Force distinct rows and restart part way through a scan.
+    for (int i = 0; i < LCD_W * LCD_H; i++) {
+        second[i] = (uint16_t)i;
+    }
+    prepare_scanout(&s.frames[1]);
+    fill_scanout(&s, block, 0);
+    fill_scanout(&s, block, 0);
+    for (int y = 0; y < LCD_H; y += LCD_BLOCK_LINES) {
+        fill_scanout(&s, block, y * LCD_W);
+        assert(!memcmp(block, second + y * LCD_W, sizeof block));
+    }
+    printf("PASS: LCD frame boundaries, restart, exact RGB565 pixels, sample PSRAM reads %d/%d bytes per scan\n",
+           external * 2, LCD_W * LCD_H * 2);
+}
+
 static void test_landscape(const frame_t *f, view_t v) {
     const int cell = 20;
     for (int check = 0; check < 3; check++) {
@@ -538,6 +592,7 @@ int main(void) {
     view_t v = {
         .device = "thermal-01", .result = s.last, .low = 20, .high = 80, .sensor = READY, .now = 1125};
     test_regions(&f);
+    test_scanout(&f, v);
     test_landscape(&f, v);
     render(screen, &f, &v);
     assert(screen[470 * 800 + 630] == 65535 && screen[470 * 800 + 628] == 0);

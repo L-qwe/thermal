@@ -1,4 +1,4 @@
-# 热成像终端 v1.7.4
+# 热成像终端 v1.7.5
 
 ESP32-S3-WROOM-1-N16R8 · MLX90642 BCB · 4.3 英寸 800 × 480 并行 RGB 屏。固件使用 ESP-IDF v5.5.6、C 和 FreeRTOS，不启用触摸。主协议见[开发文档第 5 节](热成像终端_软件开发文档.md)。
 
@@ -8,7 +8,7 @@ ESP32-S3-WROOM-1-N16R8 · MLX90642 BCB · 4.3 英寸 800 × 480 并行 RGB 屏�
 
 ## 首次使用
 
-1. 首次烧录可用 PlatformIO 的 **Upload**，或按下文编译并打包后，将生成的 [Thermal_v1.7.4_factory.bin](dist/Thermal_v1.7.4_factory.bin) 写入地址 `0x0`。合并镜像覆盖引导程序、分区表和 NVS 范围，已有配置的设备可从网页升级。使用 J5 的 3.3 V UART0，设备 TX 接转换器 RX，RX 接 TX，连接 GND。板子独立供电，日志为 115200。GPIO19 已用于屏幕。进入下载模式时按住 BOOT，点按 RESET 后松开 BOOT。
+1. 首次烧录可用 PlatformIO 的 **Upload**，或按下文编译并打包后，将生成的 [Thermal_v1.7.5_factory.bin](dist/Thermal_v1.7.5_factory.bin) 写入地址 `0x0`。合并镜像覆盖引导程序、分区表和 NVS 范围，已有配置的设备可从网页升级。使用 J5 的 3.3 V UART0，设备 TX 接转换器 RX，RX 接 TX，连接 GND。板子独立供电，日志为 115200。GPIO19 已用于屏幕。进入下载模式时按住 BOOT，点按 RESET 后松开 BOOT。
 2. 无需密码即可连接 `Thermal_XXXXXX`（Wi-Fi STA MAC 后六位），打开 [本地控制台](http://192.168.4.1/) 查看和修改配置。使用蓝牙配网时，正常运行中长按 BOOT 约 2 秒可打开 3 分钟配网窗口。
 3. 在 **Wi-Fi** 扫描或手动填写 2.4 GHz 网络，保存后等待显示目标 SSID 和 IP。凭据先保存再试连，失败按 15、30、60 秒退避重试。网页和 BLE 共用配网任务。成功后关闭 BLE 写入窗口，热点继续可用。
 4. 在 **系统配置** 填设备 ID、Broker 主机、端口、凭据和 NTP。默认 ID 为 `thermal-` 加 12 位无冒号小写 STA MAC，可改为 1～32 个小写字母、数字或短横线。Broker 默认留空，使用 MQTT TCP，默认端口为 1883。内网无法访问公网 NTP 时请配置可达的内网时间服务器。保存后约 1.5 秒重启。
@@ -162,7 +162,7 @@ python scripts/measure.py 192.168.1.20 thermal-01 --mac AA:BB:CC:11:22:33 --ota-
 - GET 支持 `/api/device-info`、`/api/status`、`/api/config`、`/api/wifi/scan?start=1`、`/api/wifi/scan`、`/api/wifi/status`。GET `/api/frame` 返回 768 个小端有符号 q50 和 96 字节有效位图，第 i 位按低位在前，未出帧时为空。
 - `/api/frame` 通过响应头 `X-Frame-Seq`、`X-Frame-Ms`、`X-Frame-Age-Ms`、`X-Sensor-State` 返回帧号、设备单调采集时间（毫秒）、帧龄（毫秒）和探头状态。请求可带 `X-Frame-Seq` 指定已有帧号。若与当前非零帧号相同，设备返回 HTTP 204 和上述响应头，省去重复的 1632 字节数据。
 - POST 使用 JSON 对象。路径包括 `/api/config`、`/api/wifi/connect`、`/api/ota` 和 `/api/reboot`。网页留空密码保留原值，可显式清除 MQTT 密码。静态 IP 要同时填 IP、网关、掩码、DNS。设备名、Wi-Fi 和热点长度按 UTF-8 字节计算。系统配置和 Wi-Fi 分别存储在 NVS 的 `thermal/config_v6` 和 `thermal/wifi_v1`。
-- **固件升级** 填写设备可访问的 [OTA 应用文件](dist/Thermal_v1.7.4_ota.bin) HTTP 下载 URL。服务器应直接返回 200 和正 Content-Length。大小和 MD5 可按 [manifest.json](dist/manifest.json) 填写。写入另一 6 MiB 分区，检查应用完整性和项目名 `thermal` 后切换启动分区。升级时保持供电。网页 OTA 沿用 RS485 的 `POST /api/ota`，参数为 `url`、可选 `size` 和 `md5`。升级期间暂停采集，失败后自动恢复，成功后约 2 秒重启。
+- **固件升级** 填写设备可访问的 [OTA 应用文件](dist/Thermal_v1.7.5_ota.bin) HTTP 下载 URL。服务器应直接返回 200 和正 Content-Length。大小和 MD5 可按 [manifest.json](dist/manifest.json) 填写。写入另一 6 MiB 分区，检查应用完整性和项目名 `thermal` 后切换启动分区。升级时保持供电。网页 OTA 沿用 RS485 的 `POST /api/ota`，参数为 `url`、可选 `size` 和 `md5`。升级期间暂停采集，失败后自动恢复，成功后约 2 秒重启。
 - 控制台使用明文 HTTP，读取和写入接口均对可达网络开放。BLE 配网未启用配对加密，默认 NVS 未加密。仅在可信网络配网和维护。OTA 尚未启用固件签名或自动回滚。MD5 用于传输检查。
 
 ## 构建和测试
@@ -209,7 +209,9 @@ node scripts/test_web.cjs
 
 ## 首板核对
 
-- [板级引脚与时序](src/board.h)按开发文档第 3 节。屏幕 PDF 第 9 页给出典型 25 MHz 和 816 × 496 总周期。水平前肩一行最小值 8、典型值 4 存在冲突。首版按典型值推算 H/V 脉宽、后肩、前肩均为 4、8、4，暂用下降沿推出数据、DISP 高有效。实际锁存沿、极性、背光、RGB 位序和连续刷新需首板检查。
+- [板级引脚与时序](src/board.h)按开发文档第 3 节。屏幕 PDF 第 9 页给出的像素时钟范围为 23～27 MHz，水平前肩的最小值 8 和典型值 4 存在冲突。v1.7.5 采用 24 MHz，水平脉宽、后肩、前肩分别为 4、8、8，垂直分别为 4、8、4。总周期 820 × 496，目标刷新率约 59 Hz，保留下降沿输出和 DISP 高有效。
+- v1.7.5 将 LCD 渲染和 RGB 中断固定到同一个核心。每次按 10 行提供像素，热图与侧栏各自复用块内重复行，减少连续扫描对 PSRAM 的读取。静态测试图只绘制一次，屏幕仍持续刷新。实现见 [LCD 驱动](src/lcd.c) 和 [扫描行复制](src/scanout.h)。
+- 验证横向错位时，先打开 LCD 测试图观察四角标记，再关闭测试图，同时打开网页预览和 MQTT 多区域测温，观察右侧状态栏是否移位。用 J5 串口 115200 记录 `RGB ready` 和可能的 `scan timeout`。没有超时日志也可能发生短暂错位，需结合实板画面判断。
 - [Melexis MLX90642 数据手册](https://www.melexis.com/en/documents/documentation/datasheets/datasheet-mlx90642)图 2 的列 1 在右侧。固件按相机方向映射和重采样，并应用现场镜像设置。读取 0xF078 起的 4 个出厂坏点记录，屏蔽相应像素，包括探头内部可能做过插值的点。无效像素显示灰色。参考用的 MLX90640 PDF 未用于编写寄存器驱动。
 - [厂商驱动固定提交](https://github.com/melexis/mlx90642-library/tree/140705e16bafa4118e772a6b777c2d1cc5de53de)和许可证在 `src/mlx`。SDA 8、SCL 9、地址 0x66、400 kHz。启动检查连续模式、8 Hz、物体温度输出，配置不符时报告故障，启动和重试不写探头 EEPROM。
 - 现场按开发文档 T09～T13 验证探头断接、Wi-Fi 和 Broker 重连、显示时序、24 小时负载、移动鞋材标定与温度误差，另做 BLE 配网和 OTA 断流恢复测试。主机结果不能证明实板帧率、延迟或精度。
